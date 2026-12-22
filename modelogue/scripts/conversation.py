@@ -106,8 +106,13 @@ def ask(address, task, proposal, remaining, context=None, *, turn=None):
 
 
 def converse(db, args, encoding, run, ask=ask):
-    copies = getattr(args, "cc", [])
+    # Find renamed participants before the first paid call.
+    mailboxes.setup(db)
+    mailboxes.check_renamed(db, args.me)
+    args.peer = mailboxes.current(db, args.peer)
+    copies = [mailboxes.current(db, name) for name in getattr(args, "cc", [])]
     speakers = [args.peer, *copies, args.me]
+    mailboxes.validate(speakers)
     cap = getattr(args, "agent_budget", None)
     spent = dict.fromkeys(speakers, 0)
     accepted = set()

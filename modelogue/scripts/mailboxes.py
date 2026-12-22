@@ -3,6 +3,8 @@
 import difflib
 import hashlib
 import json
+import sqlite3
+from contextlib import closing
 
 
 def setup(db):
@@ -27,9 +29,25 @@ def current(db, name):
     return name
 
 
+class Renamed(ValueError):
+    pass
+
+
+def lookup(folder, name):
+    """Return the current name without changing the board. An action that needs an unreadable board reports it."""
+    path = folder / "board.sqlite3"
+    if not path.exists():
+        return name
+    try:
+        with closing(sqlite3.connect(path)) as db:
+            return current(db, name)
+    except sqlite3.Error:  # Also a board from before renames existed.
+        return name
+
+
 def check_renamed(db, me):
     if (now := current(db, me)) != me:
-        raise ValueError(f"{me} is now {now}. Use that name")
+        raise Renamed(f"{me} is now {now}. Use that name")
 
 
 def rename(db, me, new):
@@ -44,6 +62,10 @@ def rename(db, me, new):
                 UNION ALL SELECT 1 FROM group_mail WHERE member=:new
                 UNION ALL SELECT 1 FROM renames WHERE old=:new OR new=:new LIMIT 1""", dict(new=new)).fetchone():
             raise ValueError(f"{new} is already in use. Choose a name without mail")
+        # Its reading position may be past the mail that moves now.
+        for table in ("checkpoints", "peer_reads"):
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
+                db.execute(f"DELETE FROM {table} WHERE address=?", (new,))
     db.execute("DELETE FROM renames WHERE old=?", (new,))
     db.execute("INSERT INTO renames VALUES (?, ?)", (me, new))
     visible = "NOT IN (SELECT message_id FROM hidden_mail WHERE address=?)"

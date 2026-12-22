@@ -49,16 +49,17 @@ class Adapter:
     @property
     def me(self):
         """The current name. A client's settings keep the old one after a rename, also for its other inboxes."""
-        if not (self.folder / "board.sqlite3").exists():
-            return self.fixed
-        with board.open_board(self.folder) as db:
-            board.mailboxes.setup(db)
-            return board.mailboxes.current(db, self.fixed)
+        return board.mailboxes.lookup(self.folder, self.fixed)
 
     def perform(self, action, **options):
-        args = Namespace(**{**dict(me=self.me, action=action, new=False, wait=None), **options})
-        with board.open_board(self.folder) as db:
-            return board.perform(db, args), args
+        for retry in (True, False):
+            args = Namespace(**{**dict(me=self.me, action=action, new=False, wait=None), **options})
+            try:
+                with board.open_board(self.folder) as db:
+                    return board.perform(db, args), args
+            except board.mailboxes.Renamed:  # Between looking up the name and using it.
+                if not retry:
+                    raise
 
     def send(self, to, body, copies=(), alert=False):
         copies = [checked(board.address, name) for name in copies]

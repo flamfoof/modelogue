@@ -425,6 +425,15 @@ class DeliveryTest(unittest.TestCase):
         self.alert_codex()
         self.assertLess(time.monotonic() - start, 5)
 
+    def test_codex_error_survives_a_program_that_keeps_writing(self):
+        noise = "import os, time\nend = time.time() + 2\nwhile time.time() < end: os.write(1, b'noise' * 9)"
+        self.codex("import time\n"
+                   "print('no such thread', file=sys.stderr, flush=True)\n"
+                   f"subprocess.Popen([sys.executable, '-c', {noise!r}], stdout=sys.stderr)\n"
+                   "time.sleep(.5)\nsys.exit(1)")
+        with self.assertRaisesRegex(OSError, "no such thread"):
+            self.alert_codex()
+
     def test_codex_that_hangs_is_stopped(self):
         self.codex("import time; time.sleep(20)")
         start = time.monotonic()

@@ -316,11 +316,13 @@ def queue_codex(thread, text):
     try:
         check_arguments(program, command[1:])
         # Codex can leave a program running that keeps its output open. A pipe would wait for that one too.
-        with tempfile.TemporaryFile() as errors:
+        with tempfile.NamedTemporaryFile() as errors:
             done = launch(command, timeout=CODEX_SECONDS, env=protected(), stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=errors)
-            errors.seek(0)
-            lines = errors.read().decode(errors="replace").strip().splitlines()
+            # That program shares the position in this file, so read through a second handle.
+            flag = getattr(os, "O_TEMPORARY", 0)
+            with open(errors.name, "rb", opener=lambda path, flags: os.open(path, flags | flag)) as written:
+                lines = written.read(10000).decode(errors="replace").strip().splitlines()
     except subprocess.TimeoutExpired:
         raise OSError("codex did not answer in time") from None
     if done.returncode:

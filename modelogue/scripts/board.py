@@ -409,6 +409,9 @@ def main():
             import model_settings
             path = folder / "models.json"
             if args.action == "models":
+                now = mailboxes.lookup(scopes.resolve(args.use_scope, args.folder).folder, args.me)
+                if now != args.me:
+                    raise ValueError(f"{args.me} is now {now}. Use that name")
                 if args.effort is not None and args.init is None:
                     parser.error("--effort requires --init")
                 if args.init is not None:
@@ -453,11 +456,15 @@ def main():
             print(json.dumps(change_alerts(args, folder)))
             return
         guard = wake_lock(folder, args.me, args.peer) if args.action == "wake" else nullcontext()
+        undo = args.action == "rename" and mailboxes.lookup(folder, args.new_name).lower() == args.me.lower()
         with guard, open_board(folder) as db:
             result = perform(db, args)
             if args.action == "rename":
                 import model_settings
-                model_settings.copy(scopes.home() / "models.json", args.me, args.new_name)
+                try:
+                    model_settings.copy(scopes.home() / "models.json", args.me, args.new_name, replace=undo)
+                except (ValueError, OSError) as error:
+                    result["models"] = f"The settings in models.json were not copied: {error}"
             if place.scope != "global" and args.action in ("send", "reply"):
                 result["inbox"] = place.name
             if place.scope == "directory" and args.action == "inbox" and not result:

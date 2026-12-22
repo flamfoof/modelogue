@@ -103,10 +103,58 @@ class RenameTest(unittest.TestCase):
         self.cli(OLD, "sessions")
         self.cli(OLD, "rename", NEW)
         self.assertEqual(self.cli(NEW, "models")["effort"], "high")
-        # A choice already made for the new name wins.
+        # The latest choice comes along when the rename is undone.
         self.cli(NEW, "models", "--profile", "economy")
         self.cli(NEW, "rename", OLD)
-        self.assertEqual(self.cli(OLD, "models")["effort"], "high")
+        self.assertEqual(self.cli(OLD, "models")["effort"], "low")
+
+    def test_model_settings_already_made_for_the_new_name_win(self):
+        self.cli(OLD, "models", "--profile", "performance")
+        self.cli(NEW, "models", "--profile", "economy")
+        self.cli(OLD, "sessions")
+        self.cli(OLD, "rename", NEW)
+        self.assertEqual(self.cli(NEW, "models")["effort"], "low")
+
+    def test_model_settings_of_the_old_name_are_refused(self):
+        self.cli(OLD, "sessions")
+        self.cli(OLD, "rename", NEW)
+        self.assertIn("is now", self.cli(OLD, "models", "--profile", "performance", code=2))
+
+    def test_unreadable_model_settings_do_not_hide_a_finished_rename(self):
+        self.cli(OLD, "sessions")
+        (self.board / "models.json").write_text("{")
+        result = self.cli(OLD, "rename", NEW)
+        self.assertEqual(result["address"], NEW)
+        self.assertIn("models.json", result["models"])
+
+    def test_moved_mail_is_new_for_a_name_that_was_tried_before(self):
+        self.cli(PEER, "send", OLD, "waiting")
+        self.cli(PEER, "send", "Claude", "for any Claude chat")
+        self.cli(NEW, "inbox", "--new")
+        self.cli(NEW, "history", "--with", PEER, "--new")
+        self.cli(OLD, "rename", NEW)
+        self.assertIn("waiting", self.bodies(NEW, "history", "--with", PEER, "--new"))
+        self.assertIn("waiting", self.bodies(NEW, "inbox", "--new"))
+
+    def test_a_rename_during_a_call_is_followed(self):
+        self.cli(OLD, "sessions")
+        server, names = Adapter(OLD, folder=self.board), []
+        current = mailboxes.current
+
+        def late(db, name):
+            result = current(db, name)
+            if not names:
+                names.append(self.cli(OLD, "rename", NEW))
+            return result
+        with patch.object(mailboxes, "current", late):
+            self.assertEqual(server.send(PEER, "question")["from"], NEW)
+        self.assertEqual(self.bodies(PEER), ["question"])
+
+    def test_a_board_that_cannot_be_read_does_not_stop_the_server_from_starting(self):
+        self.board.mkdir()
+        (self.board / "board.sqlite3").write_bytes(b"not a database" * 100)
+        self.assertEqual(Adapter(OLD, folder=self.board).me, OLD)
+        self.assertEqual(Adapter(OLD, folder=self.board).models()["address"], OLD)
 
     def test_renaming_back_undoes_it(self):
         self.cli(PEER, "send", OLD, "before")

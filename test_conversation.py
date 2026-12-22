@@ -74,6 +74,16 @@ class ConversationTest(unittest.TestCase):
         self.assertEqual(len(rows), 6)
         self.assertEqual(self.db.execute("SELECT count(*) FROM group_mail WHERE handled=0").fetchone()[0], 0)
 
+    def test_renamed_participants_are_found_before_the_first_call(self):
+        names = {PEER: "Claude | later", "Codex | copy": "Codex | moved"}
+        for old, new in names.items():
+            board.run(self.db, SimpleNamespace(me=old, action="sessions", new=False))
+            board.run(self.db, SimpleNamespace(me=old, action="rename", new_name=new, new=False))
+        report, calls, _ = self.converse("one", "AGREE", "AGREE", cc=["Codex | copy"])
+        self.assertEqual((report["stop"], [call[0] for call in calls]), ("agreed", [*names.values(), ME]))
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            self.converse(cc=["Codex | copy", "Codex | moved"])
+
     def test_speaker_budget(self):
         report, calls, rows = self.converse("abc", "def", "gh", "xy", cc=["Codex | qa"], agent_budget=4)
         self.assertEqual(calls[-1][-1], 1)
