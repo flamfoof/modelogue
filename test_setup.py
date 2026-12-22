@@ -326,8 +326,33 @@ class SetupTest(unittest.TestCase):
 
     def older_entries(self):
         """Write the entries that setup created before it could separate inboxes."""
-        self.run_setup("--apply", "--session", "first")
+        self.run_setup("--apply", "--session", "first", "--scope", "global")
         self.edit_entries(lambda entry: entry.update(args=entry["args"][:entry["args"].index("--folder")]))
+
+    def test_new_users_start_with_separate_projects(self):
+        self.assertIn("project scope", self.run_setup("--apply"))
+        self.assertEqual(scopes.saved(), "project")
+
+    def test_new_users_can_keep_the_suggestion_with_enter(self):
+        prompts = []
+
+        def ask(prompt):
+            prompts.append(prompt)
+            return "y" if "Apply" in prompt else ""
+
+        self.run_setup(ask=ask)
+        self.assertTrue(any("[project]" in prompt for prompt in prompts))
+        self.assertEqual(scopes.saved(), "project")
+
+    def test_existing_users_stay_on_global(self):
+        board = self.root / "home/.modelogue/board.sqlite3"
+        board.parent.mkdir()
+        board.write_bytes(b"")
+        self.assertIn("global scope", self.run_setup("--apply"))
+        self.assertIsNone(scopes.saved())
+        board.unlink()
+        # An entry without any mail is also an existing installation.
+        self.assertIn("global scope", self.run_setup("--apply"))
 
     def test_scope_is_saved_and_servers_follow_the_open_folder(self):
         self.assertIn("project", self.run_setup("--apply", "--scope", "project"))
@@ -403,7 +428,7 @@ class SetupTest(unittest.TestCase):
     def test_other_projects_are_named_when_they_matter(self):
         other = self.root / "other/my project"
         other.mkdir(parents=True)
-        self.run_setup("--apply", "--client", "claude", "--project", str(other))
+        self.run_setup("--apply", "--client", "claude", "--scope", "global", "--project", str(other))
         self.assertIn("also uses Claude | my project", self.run_setup("--client", "claude"))
         self.assertNotIn("also uses", self.run_setup("--client", "claude", "--session", "unique"))
         self.assertNotIn("Run setup there too", self.run_setup("--client", "claude", "--scope", "project", "--apply"))
@@ -426,7 +451,7 @@ class SetupTest(unittest.TestCase):
     def test_old_skill_copies_are_reported_for_separate_inboxes(self):
         copy = self.root / "claude/skills/modelogue"
         copy.mkdir(parents=True)
-        self.assertNotIn("ignores", self.run_setup("--client", "claude"))
+        self.assertNotIn("ignores", self.run_setup("--client", "claude", "--scope", "global"))
         self.assertIn("ignores", self.run_setup("--client", "claude", "--scope", "project"))
 
     def test_another_python_is_not_a_custom_setting(self):
@@ -616,7 +641,8 @@ class SetupTest(unittest.TestCase):
             code = guided_setup.main(["--project", str(self.project), "--apply", "--session", "demo"])
         self.assertEqual(code, 0, output.getvalue())
         self.assertEqual(output.getvalue().count("handoff passed"), 2)
-        self.assertFalse((self.root / "home/.modelogue").exists())
+        self.assertFalse((self.root / "home/.modelogue/board.sqlite3").exists())
+        self.assertFalse((self.root / "home/.modelogue/inboxes").exists())
 
 
 if __name__ == "__main__":

@@ -444,6 +444,13 @@ def check_server(command, address):
             raise ValueError(f"Expected one linked reply from {address}, got {answers}")
 
 
+def first_time(names, project):
+    """True if Modelogue was never used here, so separating projects hides no mail and breaks no entry."""
+    return scopes.saved() is None and not (scopes.home() / "board.sqlite3").exists() and not any(
+        CLIENTS[name].registered(project) or CLIENTS[name].elsewhere(project) or CLIENTS[name].others(project)
+        for name in names)
+
+
 def pairs(values, option):
     choices = {}
     for value in values:
@@ -486,15 +493,18 @@ def setup(args, ask):
     if not re.fullmatch(r"[\w .-]+", label) or "\n" in label or not label.strip():
         raise ValueError("Use letters, numbers, spaces, dots, dashes or underscores in the session name")
     scope = args.scope
+    suggested = scopes.saved() or "global"
+    if not scope and suggested == "global" and not args.undo and first_time(found, project):
+        suggested = "project"
     if prompting and not scope:
         print("Which sessions should share an inbox?")
         for mode, meaning in scopes.MODES.items():
             print(f"  {mode}: {meaning}")
-        scope = ask(f"Inbox scope [{scopes.saved() or 'global'}]: ").strip().lower() or None
+        scope = ask(f"Inbox scope [{suggested}]: ").strip().lower() or None
         if scope and scope not in scopes.MODES:
             raise ValueError(f"Choose {', '.join(scopes.MODES)}")
-    kept = scope is None or scope == (scopes.saved() or "global")
-    scope = scope or scopes.saved() or "global"
+    scope = scope or suggested
+    kept = scope == (scopes.saved() or "global")
     if prompting:
         print("Optional settings for discussions, where Claude and Codex settle one question by themselves. "
               "Press Enter to keep each one.")

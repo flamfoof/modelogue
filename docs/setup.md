@@ -44,11 +44,11 @@ With Python 3.10, setup cannot read all Codex settings, so it never changes an e
 
 ## Choose who shares an inbox
 
-The inbox scope decides which sessions can see each other. It applies to all your projects, and setup asks for it.
+The inbox scope decides which sessions can see each other. It applies to all your projects, and setup asks for it. For new users it suggests `project`. If you already use Modelogue, it keeps your current scope.
 
 | Scope | Sessions that share an inbox | Good for |
 |---|---|---|
-| `global` | All of them, on this computer. This is the default. | Handing work from one project to another |
+| `global` | All of them, on this computer. Used until you choose a scope. | Handing work from one project to another |
 | `project` | Those working in the same Git repository | Keeping projects apart |
 | `directory` | Those started in exactly the same folder | Folders without Git, or parts of one large repository |
 

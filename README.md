@@ -103,7 +103,7 @@ The first command prints this. `queued` is the message ID, so use it in place of
 ## Privacy and safety
 
 - Messages are stored as plain text in the `.modelogue` folder in your home folder. Anyone who can open it can read them, so keep secrets out. Modelogue hides messages but never erases them. To erase everything, delete the `.modelogue` folder.
-- All your projects share one inbox unless you [choose to separate them](docs/setup.md#choose-who-shares-an-inbox) by Git project or folder. This keeps mail apart, but any program under your account can still open every inbox.
+- Setup gives new users [a separate inbox for each Git project](docs/setup.md#choose-who-shares-an-inbox). Without setup, all projects share one inbox. Separate inboxes keep mail apart, but any program under your account can still open every inbox.
 - Names are not verified. Any local program can use any address.
 - Assistants are told to treat messages as untrusted text that cannot approve commands or spending. That is guidance for the model, so keep your client's own permission checks on.
 - Your assistants send what they read to their providers, as they do with any other text.
