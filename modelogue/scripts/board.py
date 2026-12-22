@@ -14,9 +14,16 @@ def address(value):
     return " | ".join(parts)
 
 
-def message_id(value):
+def cursor_id(value):
     number = int(value)
-    if not 1 <= number < 2**63:
+    if not 0 <= number < 2**63:
+        raise argparse.ArgumentTypeError("Expected a nonnegative SQLite message ID")
+    return number
+
+
+def message_id(value):
+    number = cursor_id(value)
+    if number == 0:
         raise argparse.ArgumentTypeError("Expected a positive SQLite message ID")
     return number
 
@@ -52,9 +59,21 @@ def history(db, args, inboxes):
             (sender = :peer COLLATE NOCASE AND recipient IN (:me, :model)))"""
     if args.before is not None:
         query += " AND id < :before"
-    query += " ORDER BY id DESC LIMIT :limit"
+    if args.track_peer:
+        # An old shared message can enter this view when a named peer claims it.
+        db.execute("""CREATE TABLE IF NOT EXISTS peer_reads (
+            address TEXT COLLATE NOCASE NOT NULL, peer TEXT COLLATE NOCASE NOT NULL,
+            message_id INTEGER NOT NULL, PRIMARY KEY(address, peer, message_id)) WITHOUT ROWID""")
+        query += """ AND NOT EXISTS (SELECT 1 FROM peer_reads
+            WHERE address = :me AND peer = :peer AND message_id = messages.id)"""
+    elif args.after is not None:
+        query += " AND id > :after"
+    forward = args.new or args.after is not None
+    query += " ORDER BY id LIMIT :limit" if forward else " ORDER BY id DESC LIMIT :limit"
     rows = db.execute(query, dict(vars(args), model=inboxes[1])).fetchall()
-    return [dict(row) for row in reversed(rows)]
+    if not forward:
+        rows.reverse()
+    return [dict(row) for row in rows]
 
 
 def run(db, args):
@@ -83,12 +102,22 @@ def run(db, args):
                 ELSE 'idle' END AS status
             FROM sessions ORDER BY last_seen_utc DESC, address""")]
     inboxes = (args.me, args.me.split(" | ")[0])
+    args.track_peer = args.new and "|" in (args.peer or "")
+    if args.new and not args.track_peer:
+        db.execute("""CREATE TABLE IF NOT EXISTS checkpoints (
+            address TEXT COLLATE NOCASE NOT NULL, action TEXT NOT NULL,
+            peer TEXT COLLATE NOCASE NOT NULL, last_id INTEGER NOT NULL,
+            PRIMARY KEY (address, action, peer))""")
+        saved = db.execute("""SELECT last_id FROM checkpoints
+            WHERE address = ? AND action = ? AND peer = ?""",
+            (args.me, args.action, args.peer or "")).fetchone()
+        args.after = saved[0] if saved else 0
     if args.action == "history":
         return history(db, args, inboxes)
     if args.action == "inbox":
         return [dict(row) for row in db.execute("""
             SELECT * FROM messages WHERE recipient IN (?, ?) AND handled_by IS NULL
-            ORDER BY id LIMIT ?""", (*inboxes, args.limit))]
+            AND id > ? ORDER BY id LIMIT ?""", (*inboxes, args.after or 0, args.limit))]
 
     if args.action != "ack" and not args.body.strip():
         raise ValueError("Empty message")
@@ -112,7 +141,7 @@ def run(db, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.set_defaults(tokens=False, max_tokens=None, compact=False)
+    parser.set_defaults(tokens=False, max_tokens=None, compact=False, new=False, peer=None)
     parser.add_argument("--me", required=True, type=address)
     actions = parser.add_subparsers(dest="action", required=True)
     inbox = actions.add_parser("inbox")
@@ -120,8 +149,12 @@ def main():
     actions.add_parser("leave", help="Mark this address offline until its next command")
     past = actions.add_parser("history", help="Read recent sent and received messages")
     past.add_argument("--with", dest="peer", type=address, help="Exact peer address")
-    past.add_argument("--before", type=message_id, help="Only IDs below this message ID")
     for command in (past, inbox):
+        page = command.add_mutually_exclusive_group()
+        page.add_argument("--new", action="store_true", help="Continue from this view's saved checkpoint")
+        page.add_argument("--after", type=cursor_id, help="Read forward after ID without saving progress")
+        if command is past:
+            page.add_argument("--before", type=message_id, help="Only IDs below this message ID")
         command.add_argument("--limit", type=int, default=20, help="Page size (1-100, default 20)")
         command.add_argument("--compact", action="store_true", help="JSON rows with one header, no timestamps")
     send = actions.add_parser("send")
@@ -150,15 +183,27 @@ def main():
             if args.tokens:
                 print(f"body_tokens={size} encoding=o200k_base", file=sys.stderr)
         folder.mkdir(mode=0o700, exist_ok=True)
-        with closing(sqlite3.connect(folder / "board.sqlite3")) as db, db:
-            result = run(db, args)
-        output = render(result, args.compact)
-        if args.action in ("history", "inbox") and args.tokens:
-            size = len(tokenizer.encode_ordinary(output))
-            print(f"page_tokens={size} encoding=o200k_base", file=sys.stderr)
-        if args.compact:
-            sys.stdout.reconfigure(encoding="utf-8")
-        print(output)
+        with closing(sqlite3.connect(folder / "board.sqlite3")) as db:
+            with db:
+                result = run(db, args)
+            output = render(result, args.compact)
+            if args.action in ("history", "inbox") and args.tokens:
+                size = len(tokenizer.encode_ordinary(output))
+                print(f"page_tokens={size} encoding=o200k_base", file=sys.stderr)
+            if args.compact:
+                sys.stdout.reconfigure(encoding="utf-8")
+            print(output, flush=True)
+            if args.new and args.track_peer and result:
+                with db:
+                    db.executemany("INSERT OR IGNORE INTO peer_reads VALUES (?, ?, ?)",
+                                   [(args.me, args.peer, row["id"]) for row in result])
+            elif args.new and result:
+                # Failed output can be retried. An older concurrent reader cannot rewind progress.
+                with db:
+                    db.execute("""INSERT INTO checkpoints VALUES (?, ?, ?, ?)
+                        ON CONFLICT(address, action, peer) DO UPDATE SET
+                        last_id = max(last_id, excluded.last_id)""",
+                        (args.me, args.action, args.peer or "", result[-1]["id"]))
     except (ValueError, OSError, sqlite3.Error) as error:
         parser.error(str(error))
 

@@ -178,6 +178,67 @@ with tempfile.TemporaryDirectory() as home:
     assert [row[0] for row in page[1:]] == ids[6:10]
     assert compact(reader, "history", "--before", str(ids[0])) == []
 
+    # --new advances a cursor per caller, action and peer. --after replays without moving it.
+    def seen(viewer, *args):
+        return [m["id"] for m in call(viewer, *args)]
+
+    fresh, twin = "Orla | one", "Orla | two"
+    ana, ben = "Pike | a", "Pike | b"
+    for action in ("inbox", "history"):
+        assert seen(fresh, action, "--new") == seen(fresh, action, "--after", "0") == []
+    batch = [queue(source, fresh, "Batch") for source in (ana, ben, ana, ben, ana)]
+    for action in ("inbox", "history"):
+        assert seen(fresh, action, "--new", "--limit", "2") == batch[:2]
+        assert seen(fresh, action, "--after", "0") == batch
+        assert seen("orla | ONE", action, "--after", str(batch[0]), "--limit", "2") == batch[1:3]
+        assert seen(fresh, action) == batch
+        assert seen("orla | ONE", action, "--new", "--limit", "2") == batch[2:4]
+        assert seen(fresh, action, "--new") == batch[4:]
+        assert seen(fresh, action, "--new") == seen(fresh, action, "--after", str(batch[-1])) == []
+
+    assert history(fresh, "--with", ana, "--new", "--limit", "1") == batch[:1]
+    assert history(fresh, "--with", "PIKE|A", "--new") == [batch[2], batch[4]]
+    assert history(fresh, "--with", ben, "--after", "0") == batch[1::2]
+    assert history(fresh, "--with", ben, "--new") == batch[1::2]
+    late = queue(ana, fresh, "Late")
+    assert history(fresh, "--with", ben, "--new") == []
+    assert history(fresh, "--with", ana, "--new") == [late]
+    assert history(fresh, "--new") == seen(fresh, "inbox", "--new") == [late]
+
+    # Sessions keep separate cursors over shared mail, and claims still hide it.
+    open_one, taken, open_two = [queue(ana, "Orla", "Shared") for _ in range(3)]
+    call(twin, "ack", str(taken))
+    for viewer in (fresh, twin):
+        assert seen(viewer, "inbox", "--new") == [open_one, open_two]
+    assert history(fresh, "--new") == [open_one, open_two]
+    assert history(twin, "--new") == [open_one, taken, open_two]
+    call(fresh, "ack", str(open_one))
+    assert seen(fresh, "inbox", "--after", str(late)) == [open_two]
+    assert history(fresh, "--after", str(late)) == [open_one, open_two]
+    assert history(twin, "--after", "0") == [taken, open_two]
+
+    packed_id = queue(ana, fresh, tricky)
+    for action in ("inbox", "history"):
+        expected = [fields, [packed_id, ana, fresh, None, None, tricky]]
+        assert compact(fresh, action, "--after", str(open_two)) == expected
+        assert call(fresh, action, "--new", "--compact") == expected
+        assert call(fresh, action, "--new", "--compact") == []
+        for options in (["--new", "--after", "0"], ["--new", "--before", "9"],
+                        ["--after", "0", "--before", "9"], ["--after", "-1"], ["--after", huge]):
+            call(fresh, action, *options, ok=False)
+
+    # A late claim can add an older shared item to a named peer's history.
+    delayed = queue(ana, "Orla", "Unassigned")
+    newer = queue(ana, fresh, "Direct")
+    history(ana, "--with", fresh, "--new", "--limit", "100")
+    assert history(ana, "--with", fresh, "--new") == []
+    call(fresh, "ack", str(delayed))
+    assert history(ana, "--with", fresh, "--after", str(newer)) == []
+    assert history(ana, "--with", fresh, "--new") == [delayed]
+    assert history(ana, "--with", fresh, "--new") == []
+    assert history(ana, "--with", "Orla", "--new")[-1] == delayed
+    assert history(ana, "--with", "Orla", "--new") == []
+
     call(reader, "inbox", "--limit", "0", ok=False)
     call(reader, "send", writer, "bad", "--max-tokens", "0", ok=False)
     try:
