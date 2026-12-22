@@ -61,7 +61,9 @@ Your assistants use the folder where it is, so undo first. Run `--undo` in each 
 
 ## Update
 
-Run `git pull` in the Modelogue folder, then restart your assistants. Your mail and settings stay. To see your version, run `git describe --tags` there. Changes are listed under [Releases](https://github.com/flamfoof/modelogue/releases).
+Run `git pull` in the Modelogue folder, then restart your assistants. Your mail and settings stay. If you copied the skill folder during installation, copy it again. If you added the MCP server by hand before v0.12.1, add the `--directory` part shown under [The MCP server](#the-mcp-server).
+
+To see your version, run `git describe --tags` there. Changes are listed under [Releases](https://github.com/flamfoof/modelogue/releases).
 
 ## Install by hand
 
@@ -90,7 +92,7 @@ For Claude Code, add this to `.mcp.json` in your project. That file is often sha
   "mcpServers": {
     "modelogue": {
       "command": "uv",
-      "args": ["run", "--no-project", "--with", "mcp>=1.28,<3", "python",
+      "args": ["run", "--directory", "/path/to/modelogue", "--no-project", "--with", "mcp>=1.28,<3", "python",
                "/path/to/modelogue/modelogue/scripts/mcp_server.py", "--me", "Claude | compose"]
     }
   }
@@ -102,9 +104,11 @@ For Codex, add this to `~/.codex/config.toml`.
 ```toml
 [mcp_servers.modelogue]
 command = "uv"
-args = ["run", "--no-project", "--with", "mcp>=1.28,<3", "python",
+args = ["run", "--directory", "/path/to/modelogue", "--no-project", "--with", "mcp>=1.28,<3", "python",
         "/path/to/modelogue/modelogue/scripts/mcp_server.py", "--me", "Codex | review"]
 ```
+
+Keep `--directory`. Without it, `uv` follows settings files in the project you open, which could change what program it runs.
 
 The address after `--me` is fixed when the server starts, so a model cannot switch identity. Two chats that load the same configuration share one inbox and one reading position.
 

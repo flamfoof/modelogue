@@ -96,7 +96,8 @@ A session's settings override its client's, one field at a time. Use `null` to l
 The MCP server has no `discuss` tool unless you start it with all three limits. It also needs an address with a session name. Edit the server's `args` so they look like this. `--with tiktoken` goes before `python`, and the limits go at the end.
 
 ```json
-["run", "--no-project", "--with", "mcp>=1.28,<3", "--with", "tiktoken", "python",
+["run", "--directory", "/path/to/modelogue", "--no-project",
+ "--with", "mcp>=1.28,<3", "--with", "tiktoken", "python",
  "/path/to/modelogue/modelogue/scripts/mcp_server.py", "--me", "Claude | compose",
  "--discuss-turns", "6", "--discuss-budget", "1200", "--discuss-usage", "50000"]
 ```

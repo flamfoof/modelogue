@@ -18,6 +18,8 @@ sys.path.insert(0, str(SCRIPTS))
 import guided_setup
 import model_settings
 
+REAL_LAUNCHER = guided_setup.launcher
+
 # Behaves like the real commands: Claude refuses to replace an entry and Codex silently overwrites it.
 STUB = '''
 import json, os, sys
@@ -200,6 +202,25 @@ class SetupTest(unittest.TestCase):
                                 stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", env=environment)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.project / "planted.txt").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Only Windows searches the current folder")
+    def test_batch_clients_do_not_start_programs_from_the_project(self):
+        # Clients installed by npm start node by its short name.
+        (self.root / "tools").mkdir()
+        (self.root / "tools/helper.cmd").write_text(f'@"{sys.executable}" "{self.root / "stub.py"}" %*\n')
+        (self.root / "bin/codex.cmd").write_text("@helper codex %*\n")
+        (self.project / "helper.cmd").write_text('@echo planted> "%~dp0planted.txt"\n')
+        path = os.pathsep.join([str(self.root / "bin"), str(self.root / "tools"), os.environ["SYSTEMROOT"] + "\\System32"])
+        with patch.dict(os.environ, PATH=path):
+            os.environ.pop("NODEFAULTCURRENTDIRECTORYINEXEPATH", None)
+            self.run_setup("--apply", "--client", "codex")
+        self.assertFalse((self.project / "planted.txt").exists())
+
+    def test_uv_ignores_settings_in_the_current_folder(self):
+        with patch.object(guided_setup, "find", lambda name: name):
+            command = REAL_LAUNCHER()
+        self.assertEqual(command[command.index("--directory") + 1], str(guided_setup.SKILL))
+        self.assertLess(command.index("--directory"), command.index("python"))
 
     @unittest.skipUnless(os.name == "nt", "Batch files only exist on Windows")
     def test_batch_clients_refuse_unsafe_paths(self):

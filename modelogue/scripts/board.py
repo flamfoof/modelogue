@@ -323,6 +323,11 @@ def main():
             parser.error("wake requires named --me and --from addresses")
         if len(args.command) < 2 or args.command[0] != "--":
             parser.error("wake needs -- followed by a local command")
+        from conversation import find, protected
+        # A path is the operator's explicit choice. A bare name must come from PATH.
+        program = find(args.command[1]) or (args.command[1] if Path(args.command[1]).name != args.command[1] else None)
+        if not program:
+            parser.error(f"{args.command[1]} was not found on PATH")
     if args.max_tokens is not None and args.max_tokens < 1:
         parser.error("--max-tokens must be positive")
     folder = Path.home() / ".modelogue"
@@ -371,7 +376,7 @@ def main():
                 sys.stdout.reconfigure(encoding="utf-8")
             if args.action == "wake" and result:
                 # The local operator chooses argv. Only stdin contains peer data.
-                child = subprocess.run(args.command[1:], input=json.dumps(result[0]).encode())
+                child = subprocess.run([program, *args.command[2:]], input=json.dumps(result[0]).encode(), env=protected())
                 if child.returncode:
                     raise SystemExit(child.returncode)
             else:

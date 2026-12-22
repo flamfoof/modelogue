@@ -180,6 +180,32 @@ else:
                 self.assertEqual((text, usage["output"]), ("R&D 100% <done>", 1))
                 self.assertEqual(turn.get("reported_cost_usd"), 0.25 if "Claude" in address else None)
 
+    def test_wake_starts_batch_files_from_path_only(self):
+        here, tools = self.home / "here", self.home / "tools"
+        for folder in (here, tools):
+            folder.mkdir()
+            (folder / "tool.cmd").write_text(f"@echo {folder.name}\n@helper\n")
+            (folder / "helper.cmd").write_text(f"@echo helper {folder.name}\n")
+        environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"])
+        environment.pop("NODEFAULTCURRENTDIRECTORYINEXEPATH", None)
+
+        def call(me, *args):
+            return subprocess.run([sys.executable, SCRIPTS / "board.py", "--me", me, *args], cwd=here, env=environment,
+                                  capture_output=True, encoding="utf-8")
+
+        call("Claude | a", "send", "Codex | b", "hello")
+        result = call("Codex | b", "wake", "--from", "Claude | a", "--wait", "1", "--", "tool")
+        self.assertEqual((result.returncode, result.stdout.split("\n")[:2]), (0, ["tools", "helper tools"]), result.stderr)
+        self.assertIn("not found", call("Codex | b", "wake", "--from", "Claude | a", "--wait", "1", "--", "nothing").stderr)
+
+    def test_empty_extensions_are_ignored(self):
+        (self.home / "claude").write_text("#!/bin/sh")
+        (self.home / "claude.cmd").write_text("")
+        with patch.dict(os.environ, PATH=str(self.home), PATHEXT=".EXE;.CMD;"):
+            self.assertEqual(conversation.find("claude"), str(self.home / "claude.cmd"))
+        with patch.dict(os.environ, PATH=str(self.home), PATHEXT=";.CMD"):
+            self.assertEqual(conversation.find("claude"), str(self.home / "claude.cmd"))
+
     def test_timeout_stops_the_program_behind_a_batch_file(self):
         marker = self.home / "finished.txt"
         (self.home / "slow.py").write_text(f"import time; time.sleep(4); open({str(marker)!r}, 'w')")

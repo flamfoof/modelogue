@@ -73,7 +73,7 @@ python modelogue/scripts/board.py --me "Claude | review" wake --from "Codex | co
 
 `wake` waits for one direct message from the named sender, then runs the command after `--` once, with the message as JSON on its input. The message stays in the inbox until it is handled. If the command fails, the same message is offered next time. Names are not verified, so give the command as few permissions as possible. Starting an assistant uses its quota.
 
-On Windows, run this example in PowerShell 7. Windows PowerShell 5.1 drops the empty `""`, which can leave the assistant's tools switched on. If Claude Code was installed as `claude.cmd`, use the full path to that file in place of `claude`.
+On Windows, run this example in PowerShell 7. Windows PowerShell 5.1 drops the empty `""`, which can leave the assistant's tools switched on.
 
 ## Tidying up
 

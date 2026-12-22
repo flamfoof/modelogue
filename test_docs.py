@@ -76,6 +76,12 @@ class DocsTest(unittest.TestCase):
             for block in re.findall(r"^```json\n(.*?)^```", text(page), re.MULTILINE | re.DOTALL):
                 json.loads(block)
 
+    def test_uv_server_examples_ignore_project_settings(self):
+        for page in PAGES:
+            for block in re.findall(r"^```(?:json|toml)\n(.*?)^```", text(page), re.MULTILINE | re.DOTALL):
+                if "mcp_server.py" in block:
+                    self.assertIn('"--directory"', block, page.name)
+
     def test_command_line_example_runs(self):
         section = text(ROOT / "README.md").split("### From the command line")[1]
         block = re.search(r"^```\w*\n(.*?)^```", section, re.MULTILINE | re.DOTALL)[1]

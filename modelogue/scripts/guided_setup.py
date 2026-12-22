@@ -16,7 +16,7 @@ from pathlib import Path
 
 import model_settings
 from adapter import Adapter
-from conversation import find
+from conversation import find, protected
 
 
 SKILL = Path(__file__).resolve().parent.parent
@@ -28,14 +28,15 @@ def launcher():
     uv = find("uv")
     if uv:
         # Avoid < and > here. Clients installed as .cmd shims would treat them as redirection.
-        return [uv, "run", "--no-project", "--with", "mcp~=2.4", "python", str(SERVER)]
+        # uv reads .python-version and uv.toml from its folder, so keep it out of the user's project.
+        return [uv, "run", "--directory", str(SKILL), "--no-project", "--with", "mcp~=2.4", "python", str(SERVER)]
     if importlib.util.find_spec("mcp"):
         return [sys.executable, str(SERVER)]
     raise ValueError("Install uv, or run python -m pip install mcp, then retry.")
 
 
 def run(client, *args, project, check=True):
-    result = subprocess.run([find(client), *args], cwd=project, stdin=subprocess.DEVNULL,
+    result = subprocess.run([find(client), *args], cwd=project, env=protected(), stdin=subprocess.DEVNULL,
                             capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     if check and result.returncode:
         raise ValueError(f"{client} {' '.join(args[:2])} failed: {(result.stderr or result.stdout).strip()}")

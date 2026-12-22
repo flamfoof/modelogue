@@ -181,7 +181,7 @@ $("inboxes").onclick = async () => {
   $("directory").showModal();
   try {
     const items = await get("inboxes");
-    boxes.textContent = items.length ? "" : "No inboxes yet. Run a v0.8 board command first.";
+    boxes.textContent = items.length ? "" : "No inboxes yet. Send a message first.";
     for (const box of items) {
       const line = row(el("strong","",box.address),el("span","version",box.state));
       line.classList.add("spread");

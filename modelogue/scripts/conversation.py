@@ -25,7 +25,7 @@ def find(name):
     """Look up a program on PATH. Python and Windows also search the current folder, where a project could plant one."""
     if os.name != "nt" or os.path.dirname(name):
         return shutil.which(name)
-    extensions = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").lower().split(";")
+    extensions = [part for part in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").lower().split(";") if part]
     if os.path.splitext(name)[1].lower() in extensions:
         extensions = [""]
     for folder in os.environ.get("PATH", "").split(os.pathsep):
@@ -34,6 +34,11 @@ def find(name):
             if os.path.isfile(path := os.path.join(folder, name + extension)):
                 return path
     return None
+
+
+def protected():
+    """Environment that stops Windows batch files from starting programs found in the current folder."""
+    return dict(os.environ, NoDefaultCurrentDirectoryInExePath="1")
 
 
 def launch(command, *, timeout, **options):
