@@ -100,6 +100,13 @@ def catalog(client):
     return dict(fetched_at=fetched, client_selection=selected if selected in models else None, models=models)
 
 
+def describe(path, address, available=False):
+    settings = resolve(load(path), address)
+    if available:
+        settings.update(catalog(address.split(" | ")[0].lower()))
+    return settings
+
+
 def initialize(path, address, selection, effort):
     profiles = load(path)
     key = address.lower()

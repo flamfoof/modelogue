@@ -5,7 +5,7 @@ import json
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
 from delivery import notify, wait_for_mail, wake_lock
@@ -33,12 +33,15 @@ def message_id(value):
     return number
 
 
+def compact_rows(messages):
+    fields = ["id", "sender", "recipient", "reply_to", "handled_by", "body"]
+    return [fields, *([message[key] for key in fields] for message in messages)] if messages else []
+
+
 def render(result, compact):
     if not compact or not result:
         return json.dumps(result)
-    fields = ["id", "sender", "recipient", "reply_to", "handled_by", "body"]
-    rows = [[message[key] for key in fields] for message in result]
-    return json.dumps([fields, *rows], ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(compact_rows(result), ensure_ascii=False, separators=(",", ":"))
 
 
 def load_tokenizer():
@@ -184,6 +187,66 @@ def run(db, args):
     return {"queued": sent.lastrowid, "from": args.me, "to": args.to}
 
 
+def check_page(args):
+    args.catch_up = args.new and args.thread is not None and args.limit is None
+    if args.limit is None:
+        args.limit = 3
+    if not 1 <= args.limit <= 100:
+        raise ValueError("--limit must be between 1 and 100")
+
+
+def check_discussion(args):
+    group = [args.me, args.peer, *args.cc]
+    mailboxes.validate(group)
+    if {name.split(" | ")[0].lower() for name in group} != {"claude", "codex"}:
+        raise ValueError("converse requires named Claude and Codex sessions only")
+    if args.agent_budget is not None and args.agent_budget < 1:
+        raise ValueError("--agent-budget must be positive")
+    if not args.task.strip() or args.turns < 1 or args.budget < 1 or (
+            args.usage_limit is not None and args.usage_limit < 1):
+        raise ValueError("Provide a nonempty task and positive conversation limits")
+
+
+@contextmanager
+def open_board(folder):
+    folder.mkdir(mode=0o700, exist_ok=True)
+    with closing(sqlite3.connect(folder / "board.sqlite3")) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS listeners (
+            port INTEGER PRIMARY KEY CHECK (port BETWEEN 1 AND 65535),
+            address TEXT COLLATE NOCASE NOT NULL, model TEXT COLLATE NOCASE,
+            expires REAL NOT NULL)""")
+        yield db
+
+
+def perform(db, args):
+    """Run one board action, commit it, then signal any listeners."""
+    if args.wait:
+        return wait_for_mail(db, args, run)
+    with db:
+        result = run(db, args)
+    if args.action in ("send", "reply"):
+        for who in result["to"] if "thread" in result else [args.to]:
+            if who != args.me or "thread" not in result:
+                notify(db, who)
+    return result
+
+
+def save_progress(db, args, result):
+    """Record a delivered --new page. Call only once the reader has it."""
+    if not args.new or not result:
+        return
+    with db:
+        if args.track_peer:
+            db.executemany("INSERT OR IGNORE INTO peer_reads VALUES (?, ?, ?)",
+                           [(args.me, args.peer, row["id"]) for row in result])
+        else:
+            # Failed output can be retried. An older concurrent reader cannot rewind progress.
+            db.execute("""INSERT INTO checkpoints VALUES (?, ?, ?, ?)
+                ON CONFLICT(address, action, peer) DO UPDATE SET
+                last_id = max(last_id, excluded.last_id)""",
+                (args.me, args.action, args.view, result[-1]["id"]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.set_defaults(tokens=False, max_tokens=None, compact=False, new=False, peer=None, wait=None, thread=None)
@@ -244,23 +307,13 @@ def main():
     for command in (send, reply, inbox, past):
         command.add_argument("--tokens", action="store_true", help="Report o200k_base body or page tokens on stderr")
     args = parser.parse_args()
-    if args.action in ("history", "inbox"):
-        args.catch_up = args.new and args.thread is not None and args.limit is None
-        if args.limit is None:
-            args.limit = 3
-    if args.action == "converse":
-        group = [args.me, args.peer, *args.cc]
-        try:
-            mailboxes.validate(group)
-        except ValueError as error:
-            parser.error(str(error))
-        if {name.split(" | ")[0].lower() for name in group} != {"claude", "codex"}:
-            parser.error("converse requires named Claude and Codex sessions only")
-        if args.agent_budget is not None and args.agent_budget < 1:
-            parser.error("--agent-budget must be positive")
-        if not args.task.strip() or args.turns < 1 or args.budget < 1 or (
-                args.usage_limit is not None and args.usage_limit < 1):
-            parser.error("Provide a nonempty task and positive conversation limits")
+    try:
+        if args.action in ("history", "inbox"):
+            check_page(args)
+        if args.action == "converse":
+            check_discussion(args)
+    except ValueError as error:
+        parser.error(str(error))
     if args.wait is not None and not 1 <= args.wait <= 86400:
         parser.error("--wait must be between 1 and 86400 seconds")
     if args.action == "wake":
@@ -268,8 +321,6 @@ def main():
             parser.error("wake requires named --me and --from addresses")
         if len(args.command) < 2 or args.command[0] != "--":
             parser.error("wake needs -- followed by a local command")
-    if args.action in ("history", "inbox") and not 1 <= args.limit <= 100:
-        parser.error("--limit must be between 1 and 100")
     if args.max_tokens is not None and args.max_tokens < 1:
         parser.error("--max-tokens must be positive")
     folder = Path.home() / ".modelogue"
@@ -283,17 +334,14 @@ def main():
                 if args.init is not None:
                     settings = model_settings.initialize(path, args.me, args.init, args.effort)
                 else:
-                    settings = model_settings.resolve(model_settings.load(path), args.me)
-                    if args.list:
-                        settings.update(model_settings.catalog(args.me.split(" | ")[0].lower()))
+                    settings = model_settings.describe(path, args.me, args.list)
                 print(json.dumps(dict(address=args.me, file=str(path), **settings)))
                 return
             args.profiles = model_settings.load(path)
         if args.action == "converse":
             from conversation import converse
             encoding = load_tokenizer()
-            folder.mkdir(mode=0o700, exist_ok=True)
-            with closing(sqlite3.connect(folder / "board.sqlite3")) as db:
+            with open_board(folder) as db:
                 report = converse(db, args, encoding, run)
             print(json.dumps(report))
             if report["stop"] == "error":
@@ -308,20 +356,8 @@ def main():
                 print(f"body_tokens={size} encoding=o200k_base", file=sys.stderr)
         folder.mkdir(mode=0o700, exist_ok=True)
         guard = wake_lock(folder, args.me, args.peer) if args.action == "wake" else nullcontext()
-        with guard, closing(sqlite3.connect(folder / "board.sqlite3")) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS listeners (
-                port INTEGER PRIMARY KEY CHECK (port BETWEEN 1 AND 65535),
-                address TEXT COLLATE NOCASE NOT NULL, model TEXT COLLATE NOCASE,
-                expires REAL NOT NULL)""")
-            if args.wait:
-                result = wait_for_mail(db, args, run)
-            else:
-                with db:
-                    result = run(db, args)
-            if args.action in ("send", "reply"):
-                for who in result["to"] if "thread" in result else [args.to]:
-                    if who != args.me or "thread" not in result:
-                        notify(db, who)
+        with guard, open_board(folder) as db:
+            result = perform(db, args)
             output = render(result, args.compact)
             if args.action in ("history", "inbox") and args.tokens:
                 size = len(tokenizer.encode_ordinary(output))
@@ -335,17 +371,7 @@ def main():
                     raise SystemExit(child.returncode)
             else:
                 print(output, flush=True)
-            if args.new and args.track_peer and result:
-                with db:
-                    db.executemany("INSERT OR IGNORE INTO peer_reads VALUES (?, ?, ?)",
-                                   [(args.me, args.peer, row["id"]) for row in result])
-            elif args.new and result:
-                # Failed output can be retried. An older concurrent reader cannot rewind progress.
-                with db:
-                    db.execute("""INSERT INTO checkpoints VALUES (?, ?, ?, ?)
-                        ON CONFLICT(address, action, peer) DO UPDATE SET
-                        last_id = max(last_id, excluded.last_id)""",
-                        (args.me, args.action, args.view, result[-1]["id"]))
+            save_progress(db, args, result)
     except (ValueError, OSError, sqlite3.Error) as error:
         parser.error(str(error))
 

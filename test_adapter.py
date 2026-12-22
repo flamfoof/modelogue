@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Check the shared adapter against the CLI on a disposable board. No model CLIs are called."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parent / "modelogue/scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import board
+from adapter import Adapter
+
+A, B, C = "Codex | a", "Claude | b", "Gemini | c"
+
+
+def ids(page):
+    return [row["id"] for row in page["messages"]]
+
+
+class Disposable(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name)
+        self.folder = self.home / ".modelogue"
+
+    def open(self, me, **options):
+        return Adapter(me, folder=self.folder, **options)
+
+    def cli(self, me, *args):
+        result = subprocess.run([sys.executable, SCRIPTS / "board.py", "--me", me, *map(str, args)],
+                                env=dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home)),
+                                capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+
+class AdapterTest(Disposable):
+    def test_direct_handoff_with_cli(self):
+        a = self.open("codex|a")
+        first = a.send(B, "--not a flag\n🐎")["queued"]
+        self.assertEqual(self.cli(B, "inbox")[0]["body"], "--not a flag\n🐎")
+        answer = self.cli(B, "reply", first, "Done")["queued"]
+        page = a.inbox()
+        self.assertEqual((ids(page), page["messages"][0]["reply_to"]), ([answer], first))
+        self.assertNotIn("receipt", page)
+        self.assertEqual(a.ack(answer)["handled_by"], "codex | a")
+        self.assertEqual(ids(a.inbox()), [])
+        self.assertEqual(ids(a.history(peer=B)), [first, answer])
+
+    def test_shared_claims_have_one_winner(self):
+        mid = self.open(A).send("Claude", "Anyone?")["queued"]
+        self.open(B).ack(mid)
+        with self.assertRaisesRegex(ValueError, "claimed"):
+            self.open("Claude | other").reply(mid, "Late")
+
+    def test_group_receipts_are_independent(self):
+        a, b, c = map(self.open, (A, B, C))
+        root = a.send(B, "Hello", copies=[C])["thread"]
+        b.ack(root)
+        self.assertEqual((ids(b.inbox()), ids(c.inbox())), ([], [root]))
+        reply = c.reply(root, "Hi")["queued"]
+        self.assertEqual(ids(b.inbox()), [reply])
+        self.assertEqual(ids(b.history(thread=root)), [root, reply])
+
+    def test_progress_moves_only_when_a_receipt_returns(self):
+        a, b = self.open(A), self.open(B)
+        sent = [a.send(B, str(n))["queued"] for n in range(4)]
+        page = b.inbox(new=True, limit=2)
+        self.assertEqual(ids(page), sent[:2])
+        self.assertEqual(ids(b.inbox(new=True, limit=2)), sent[:2])
+        page = b.inbox(new=True, limit=2, receipt=page["receipt"])
+        self.assertEqual(ids(page), sent[2:])
+        # Saved progress is shared with the CLI.
+        self.assertEqual([row["id"] for row in self.cli(B, "inbox", "--new")], sent[2:])
+        page = b.inbox(new=True, receipt=page["receipt"])
+        self.assertEqual(page, {"messages": []})
+        self.assertEqual(ids(b.inbox(limit=4)), sent)
+
+    def test_receipts_cover_peer_and_group_history(self):
+        a, b = self.open(A), self.open(B)
+        direct = a.send(B, "direct")["queued"]
+        root = a.send(B, "group", copies=[C])["queued"]
+        extra = [a.reply(root, str(n))["queued"] for n in range(4)]
+        for view, expected in ((dict(peer=A), [direct]), (dict(thread=root), [root, *extra])):
+            page = b.history(new=True, **view)
+            self.assertEqual(ids(page), expected)
+            self.assertEqual(ids(b.history(new=True, **view)), expected)
+            self.assertEqual(ids(b.history(new=True, receipt=page["receipt"], **view)), [])
+
+    def test_receipts_are_single_use_and_belong_to_one_adapter(self):
+        a, b = self.open(A), self.open(B)
+        a.send(B, "one")
+        receipt = b.inbox(new=True)["receipt"]
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            self.open(B).inbox(new=True, receipt=receipt)
+        for _ in range(100):
+            kept = b.inbox(new=True)["receipt"]
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            b.inbox(new=True, receipt=receipt)  # Evicted, so the mail repeats.
+        receipt = kept
+        b.inbox(new=True, receipt=receipt)
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            b.inbox(new=True, receipt=receipt)
+
+    def test_rejects_invalid_requests_before_writing(self):
+        a = self.open(A)
+        for bad in (lambda: self.open("a | b | c"), lambda: a.send("x|", "hi"), lambda: a.send(B, " "),
+                    lambda: a.send(B, "hi", copies=["Gemini"]), lambda: a.ack(0), lambda: a.ack(2**63),
+                    lambda: a.ack(True), lambda: a.inbox(limit=0), lambda: a.inbox(limit=101),
+                    lambda: a.inbox(new=True, after=0), lambda: a.history(peer=B, thread=1),
+                    lambda: a.history(after=0, before=4), lambda: a.inbox(receipt="x")):
+            with self.assertRaises(ValueError):
+                bad()
+        self.assertEqual(self.cli(B, "history"), [])
+
+    def test_sessions_and_model_settings_are_read_only(self):
+        self.folder.mkdir()
+        path = self.folder / "models.json"
+        path.write_text('{"Claude": {"model": "pinned", "effort": "high"}}')
+        before = path.read_bytes()
+        b = self.open(B)
+        self.assertEqual((b.models()["model"], b.models()["effort"]), ("pinned", "high"))
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse((self.folder / "board.sqlite3").exists())
+        self.assertEqual([s["address"] for s in b.sessions()], [B])
+        self.assertEqual(self.cli(B, "models")["model"], "pinned")
+
+
+class DiscussionTest(Disposable):
+    LIMITS = dict(turns=4, budget=100, usage_limit=50)
+
+    def discuss(self, adapter, *answers, usage=10, **options):
+        replies = iter(answers)
+
+        def ask(*args, turn):
+            answer = next(replies)
+            return answer, dict(input=usage, cache_read=0, cache_write=0, output=0) if usage else None
+
+        encoding = SimpleNamespace(encode_ordinary=list)  # One token per character.
+        with patch.object(board, "load_tokenizer", return_value=encoding):
+            return adapter.discuss(B, "Plan", **{**self.LIMITS, **options}, ask=ask)
+
+    def test_disabled_without_operator_limits(self):
+        with self.assertRaisesRegex(ValueError, "not enabled"):
+            self.discuss(self.open(A))
+
+    def test_limits_are_a_total_across_calls(self):
+        a = self.open(A, allowance=self.LIMITS)
+        report = self.discuss(a, "one", "AGREE")
+        self.assertEqual((report["stop"], report["usage_tokens"]), ("agreed", 20))
+        self.assertEqual(a.allowance, dict(turns=2, budget=88, usage_limit=30))
+        with self.assertRaisesRegex(ValueError, "remaining"):
+            self.discuss(a, "one")
+        self.assertEqual(self.discuss(a, "one", "AGREE", turns=2, budget=88, usage_limit=30)["stop"], "agreed")
+        self.assertEqual(a.allowance["turns"], 0)
+
+    def test_unmeasured_usage_is_not_refunded(self):
+        a = self.open(A, allowance=self.LIMITS)
+        self.assertFalse(self.discuss(a, "one", usage=None)["usage_complete"])
+        self.assertEqual(a.allowance["usage_limit"], 0)
+
+    def test_requires_claude_and_codex(self):
+        with self.assertRaisesRegex(ValueError, "Claude and Codex"):
+            self.discuss(self.open("Claude | x", allowance=self.LIMITS))
+
+
+if __name__ == "__main__":
+    unittest.main()

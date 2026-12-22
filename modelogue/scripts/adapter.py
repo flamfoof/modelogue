@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Shared typed interface to the board for client integrations.
+
+One adapter speaks for one address. It never prints or launches clients on its own.
+Results are plain data. Invalid requests raise ValueError.
+"""
+import secrets
+import threading
+from argparse import ArgumentTypeError, Namespace
+from pathlib import Path
+
+import board
+import conversation
+import model_settings
+
+
+LIMITS = ("turns", "budget", "usage_limit")
+
+
+def checked(parse, value):
+    try:
+        return parse(value)
+    except ArgumentTypeError as error:
+        raise ValueError(str(error)) from error
+
+
+def identifier(value, parse=board.message_id):
+    if value is None:
+        return None
+    if type(value) is not int:
+        raise ValueError("Expected an integer message ID")
+    return checked(parse, value)
+
+
+class Adapter:
+    def __init__(self, me, folder=None, allowance=None):
+        """allowance is the operator's total for all discussions, or None to disable them."""
+        self.me = checked(board.address, me)
+        self.folder = folder or Path.home() / ".modelogue"
+        self.allowance = allowance and {name: allowance[name] for name in LIMITS}
+        self.lock = threading.Lock()
+        self.pages = {}
+
+    def perform(self, action, **options):
+        args = Namespace(**{**dict(me=self.me, action=action, new=False, wait=None), **options})
+        with board.open_board(self.folder) as db:
+            return board.perform(db, args), args
+
+    def send(self, to, body, copies=()):
+        copies = [checked(board.address, name) for name in copies]
+        return self.perform("send", to=checked(board.address, to), body=body, cc=copies)[0]
+
+    def reply(self, id, body):
+        return self.perform("reply", id=identifier(id), body=body)[0]
+
+    def ack(self, id):
+        return self.perform("ack", id=identifier(id))[0]
+
+    def sessions(self):
+        return self.perform("sessions")[0]
+
+    def inbox(self, **options):
+        return self.read("inbox", **options)
+
+    def history(self, **options):
+        return self.read("history", **options)
+
+    def read(self, action, peer=None, thread=None, new=False, after=None, before=None,
+             limit=None, receipt=None):
+        """Return a page. A new page carries a receipt, and progress moves once it comes back.
+
+        An integration cannot see whether its response arrived, so an unreturned
+        receipt repeats the page rather than losing it.
+        """
+        if peer is not None and thread is not None:
+            raise ValueError("Choose either peer or thread")
+        if sum((new, after is not None, before is not None)) > 1:
+            raise ValueError("Choose only one of new, after or before")
+        args = dict(peer=None if peer is None else checked(board.address, peer),
+                    thread=identifier(thread), new=new, after=identifier(after, board.cursor_id),
+                    before=identifier(before), limit=limit)
+        page = Namespace(**args)
+        board.check_page(page)
+        if receipt is not None:
+            self.confirm(receipt)
+        rows, args = self.perform(action, **vars(page))
+        result = {"messages": rows}
+        if new and rows:
+            token = secrets.token_urlsafe(9)
+            with self.lock:
+                self.pages[token] = args, [{"id": row["id"]} for row in rows]
+                while len(self.pages) > 100:  # Forget the oldest abandoned page. Its mail repeats.
+                    self.pages.pop(next(iter(self.pages)))
+            result["receipt"] = token
+        return result
+
+    def confirm(self, receipt):
+        with self.lock:
+            page = self.pages.get(receipt)
+        if page is None:
+            raise ValueError("Unknown receipt. Read again with new and without a receipt.")
+        with board.open_board(self.folder) as db:
+            board.save_progress(db, *page)
+        with self.lock:
+            self.pages.pop(receipt, None)
+
+    def models(self, available=False):
+        path = self.folder / "models.json"
+        return dict(address=self.me, file=str(path), **model_settings.describe(path, self.me, available))
+
+    def discuss(self, peer, task, turns, budget, usage_limit, copies=(), agent_budget=None,
+                ask=conversation.ask):
+        if self.allowance is None:
+            raise ValueError("Discussions are not enabled. The operator must set limits at launch.")
+        request = dict(turns=turns, budget=budget, usage_limit=usage_limit)
+        args = Namespace(me=self.me, peer=checked(board.address, peer), task=task,
+                         cc=[checked(board.address, name) for name in copies],
+                         agent_budget=agent_budget, **request)
+        board.check_discussion(args)
+        args.profiles = model_settings.load(self.folder / "models.json")
+        encoding = board.load_tokenizer()
+        # Reserve the whole request and refund what a report proves unused.
+        # A crash or an unmeasured call therefore stays spent.
+        with self.lock:
+            if any(request[name] > self.allowance[name] for name in LIMITS):
+                raise ValueError(f"Request exceeds the operator's remaining limits: {self.allowance}")
+            for name in LIMITS:
+                self.allowance[name] -= request[name]
+        with board.open_board(self.folder) as db:
+            report = conversation.converse(db, args, encoding, board.run, ask)
+        with self.lock:
+            self.allowance["turns"] += turns - len(report["turns"])
+            self.allowance["budget"] += budget - report["tokens"]
+            if report["usage_complete"]:
+                self.allowance["usage_limit"] += usage_limit - report["usage_tokens"]
+        return report
