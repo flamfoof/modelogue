@@ -16,7 +16,7 @@ from pathlib import Path
 
 import model_settings
 from adapter import Adapter
-from conversation import find, protected
+from programs import check_arguments, command_line, find, protected
 
 
 SKILL = Path(__file__).resolve().parent.parent
@@ -36,7 +36,7 @@ def launcher():
 
 
 def run(client, *args, project, check=True):
-    result = subprocess.run([find(client), *args], cwd=project, env=protected(), stdin=subprocess.DEVNULL,
+    result = subprocess.run(command_line([find(client), *args]), cwd=project, env=protected(), stdin=subprocess.DEVNULL,
                             capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     if check and result.returncode:
         raise ValueError(f"{client} {' '.join(args[:2])} failed: {(result.stderr or result.stdout).strip()}")
@@ -54,9 +54,14 @@ class Claude:
     @staticmethod
     def read(path):
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
             return {}
+        except ValueError as error:
+            raise ValueError(f"Cannot read {path}: {error}") from error
+        if not isinstance(data, dict):
+            raise ValueError(f"Cannot read {path}: expected a JSON object")
+        return data
 
     @staticmethod
     def settings():
@@ -81,6 +86,12 @@ class Claude:
         return None
 
     @staticmethod
+    def others(project):
+        """List other projects with an entry that setup would remove."""
+        return [name for name, options in Claude.settings().get("projects", {}).items() if Path(name) != project
+                and (entry := (options.get("mcpServers") or {}).get("modelogue")) and (address_of(entry) or moved(entry))]
+
+    @staticmethod
     def add(project, command):
         run("claude", "mcp", "add", "-s", "local", "modelogue", "--", *command, project=project)
 
@@ -99,6 +110,8 @@ class Codex:
 
     @staticmethod
     def registered(project):
+        if Codex.elsewhere(project):
+            return None  # Codex merges this file into what it reports, but its commands cannot change it.
         result = run("codex", "mcp", "get", "modelogue", "--json", project=project, check=False)
         if result.returncode:
             if "No MCP server named" in result.stderr:
@@ -112,20 +125,40 @@ class Codex:
     @staticmethod
     def saved():
         """Read the entry from its file, because codex mcp get leaves out settings such as tool approvals."""
-        try:
-            import tomllib
-        except ImportError:
+        entry = Codex.read(Codex.folder() / "config.toml")
+        if entry is None:
             return {"settings Python 3.10 cannot read": True}
-        try:
-            with open(Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml", "rb") as file:
-                entry = tomllib.load(file).get("mcp_servers", {}).get("modelogue", {})
-        except FileNotFoundError:
-            return {}
         return {key: value for key, value in entry.items() if key != "enabled"}
 
     @staticmethod
+    def folder():
+        return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+    @staticmethod
+    def read(path):
+        """Return the entry in one file, or None if this Python cannot read TOML."""
+        try:
+            import tomllib
+        except ImportError:
+            return None
+        try:
+            with path.open("rb") as file:
+                return tomllib.load(file).get("mcp_servers", {}).get("modelogue", {})
+        except FileNotFoundError:
+            return {}
+        except ValueError as error:
+            raise ValueError(f"Cannot read {path}: {error}") from error
+
+    @staticmethod
     def elsewhere(project):
-        return None
+        """Find an entry in the project's own file, which takes priority over the global one."""
+        path = project / ".codex/config.toml"
+        entry = path.parent.resolve() != Codex.folder().resolve() and Codex.read(path)
+        return (entry, ".codex/config.toml") if entry else None
+
+    @staticmethod
+    def others(project):
+        return []
 
     @staticmethod
     def add(project, command):
@@ -147,23 +180,26 @@ def address_of(entry):
     return None
 
 
+def moved(entry):
+    """True for an entry whose Modelogue folder no longer exists."""
+    ending = SERVER.parts[-3:]
+    return any(Path(arg).parts[-3:] == ending and not Path(arg).exists() for arg in entry.get("args") or [])
+
+
+def follows_project(entry):
+    """True if uv would read settings from the open project, which could change what it runs."""
+    return Path(entry.get("command") or "").stem.lower() == "uv" and "--directory" not in entry["args"]
+
+
 def extras(entry):
-    return sorted(key for key, value in entry.items() if value and key not in ("type", "command", "args"))
+    # An empty tool list means that no tool is allowed, so it counts as a setting.
+    return sorted(key for key, value in entry.items() if key not in ("type", "command", "args")
+                  and (value or key == "enabled_tools" and value is not None))
 
 
 def customized(entry):
     """True unless setup would write exactly this entry, so nothing is lost by replacing it."""
     return extras(entry) or [entry.get("command"), *entry["args"]] != [*launcher(), "--me", address_of(entry)]
-
-
-def check_arguments(client, command):
-    """Batch files reparse their arguments, so cmd.exe would act on these characters."""
-    if (find(client) or "").lower().endswith((".cmd", ".bat")):
-        for part in command:
-            quoted = " " in part or "\t" in part
-            if re.search(r'[%"]', part) or (not quoted and re.search(r"[&|<>^]", part)):
-                raise ValueError(f"{client} is installed as a batch file, which cannot receive {part!r} safely. "
-                                 "Move the checkout to a path without special characters.")
 
 
 def is_link(path):
@@ -194,6 +230,10 @@ def plan_skill(client, undo):
     path = client.skill()
     if not os.path.lexists(path):
         return "ok" if undo else "change", f"skill link {path}", lambda: link(path)
+    if is_link(path) and not path.exists():
+        if undo:
+            return "change", f"skill link {path}, whose folder no longer exists", lambda: unlink(path)
+        return "skip", f"skill link {path} points to a folder that no longer exists. Run --undo, then setup again", None
     if not (path.exists() and path.resolve() == SKILL):
         return "skip", f"skill at {path} is another copy, left alone", None
     if undo and not is_link(path):
@@ -202,39 +242,55 @@ def plan_skill(client, undo):
 
 
 def plan_server(client, project, address, explicit, undo):
+    def confirm(action, expected):
+        action()
+        entry = client.registered(project)
+        if (entry and address_of(entry)) != expected:
+            raise ValueError(f"The {client.label} MCP change did not take effect")
+
     entry = client.registered(project)
     if entry is None:
+        wider = client.elsewhere(project)
         if undo:
+            if wider and client is Codex:
+                return "skip", f"MCP entry in {wider[1]}, left alone. Remove it by hand", None
             return "ok", "MCP server not registered", None
         text = f"MCP server as {address} for {client.scope}"
-        wider = client.elsewhere(project)
         if wider:
             current = address_of(wider[0]) or "another server"
-            if not explicit:
+            if not explicit or client is Codex:
                 return "skip", f"MCP entry in {wider[1]} already runs {current}, left alone", None
             text += f". This overrides {current} in {wider[1]}"
         command = [*launcher(), "--me", address]
-        check_arguments(client.label.lower(), command)
-        return "change", text, lambda: client.add(project, command)
+        check_arguments(find(client.label.lower()), command)
+        return "change", text, lambda: confirm(lambda: client.add(project, command), address)
     current = address_of(entry)
+    if current is None and moved(entry):
+        text = "MCP server entry for a Modelogue folder that no longer exists"
+        if undo:
+            return "change", text, lambda: confirm(lambda: client.remove(project), None)
+        return "skip", f"{text}. Run --undo, then setup again", None
     if current is None:
         return "skip", "existing MCP entry named modelogue runs something else, left alone", None
     if undo:
         extra = f", including its {', '.join(extras(entry))}" if extras(entry) else ""
-        return "change", f"MCP server as {current} for {client.scope}{extra}", lambda: client.remove(project)
+        return "change", f"MCP server as {current} for {client.scope}{extra}", lambda: confirm(lambda: client.remove(project), None)
+    if follows_project(entry):
+        return "skip", (f"MCP entry for {current} lets uv follow settings in the open project, which could change what "
+                        f'it runs. Add "--directory", "{SKILL.as_posix()}" after "run" in its arguments'), None
     if current.lower() == address.lower() or not explicit:
         return "ok", f"MCP server as {current} for {client.scope}", None
     if customized(entry):
         return "skip", (f"MCP entry for {current} has custom settings, left alone. Edit its --me yourself, "
                         "or run --undo first to replace it"), None
     command = [*launcher(), "--me", address]
-    check_arguments(client.label.lower(), command)
+    check_arguments(find(client.label.lower()), command)
 
     def replace():
         client.remove(project)
         try:
-            client.add(project, command)
-        except (ValueError, OSError, subprocess.SubprocessError):
+            confirm(lambda: client.add(project, command), address)
+        except BaseException:  # Ctrl+C here would otherwise leave no entry.
             client.add(project, [*command[:-1], current])
             raise
 
@@ -344,12 +400,14 @@ def setup(args, ask):
     default = re.sub(r"[^\w .-]+", "-", project.name).strip(" .-") or "main"
     prompting = ask and not args.apply and not args.undo
     if prompting and label is None:
-        label = ask(f"Session label [{default}, or keep an existing one]: ").strip() or None
+        label = ask(f"Session name [{default}, or keep an existing one]: ").strip() or None
     explicit = label is not None
     label = default if label is None else label
     if not re.fullmatch(r"[\w .-]+", label) or "\n" in label or not label.strip():
-        raise ValueError("Use letters, numbers, spaces, dots, dashes or underscores in the session label")
+        raise ValueError("Use letters, numbers, spaces, dots, dashes or underscores in the session name")
     if prompting:
+        print("Optional settings for discussions, where Claude and Codex settle one question by themselves. "
+              "Press Enter to keep each one.")
         for name in found:
             client = CLIENTS[name].label
             print(f"{client}: " + "\n  ".join(describe_models(name, path, True, f"{client} | {label}")))
@@ -395,12 +453,18 @@ def setup(args, ask):
     for client, _, text, action in changes:
         action()
         print(f"{client}: done, {text}")
-    if args.undo or args.no_check:
+    if args.undo:
+        for name in found:
+            for other in CLIENTS[name].others(project):
+                print(f"{CLIENTS[name].label}: also set up in {other}. Run --undo there too.")
         return
+    ready = {}
     for name in found:
         entry = CLIENTS[name].registered(project)
         address = entry and address_of(entry)
         if address:
+            ready[name] = address
+        if address and not args.no_check:
             program = find(entry["command"])
             if not program:
                 raise ValueError(f"{entry['command']} was not found on PATH")
@@ -408,12 +472,14 @@ def setup(args, ask):
             print(f"{CLIENTS[name].label}: handoff passed as {address} on a disposable board")
     if changes:
         print("Restart open client sessions to load the changes.")
+        if len(ready) == 2:
+            print(f"Then try this in Claude Code: /modelogue Ask {ready['codex']} to review the last commit.")
 
 
 def main(argv=None, ask=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", action="append", choices=list(CLIENTS), help="Limit to this client, repeatable")
-    parser.add_argument("--session", help="Session label, by default the project folder name")
+    parser.add_argument("--session", help="Session name, by default the project folder name")
     parser.add_argument("--project", default=".", help="Project that Claude Code opens (default current folder)")
     parser.add_argument("--model", action="append", default=[], metavar="CLIENT=ID",
                         help="Pin a listed discussion model, or use default to follow the client")

@@ -57,6 +57,28 @@ class AdapterTest(Disposable):
         self.assertEqual(ids(a.inbox()), [])
         self.assertEqual(ids(a.history(peer=B)), [first, answer])
 
+    def test_inbox_reports_how_many_more_are_waiting(self):
+        sender, reader = self.open(A), self.open(B)
+        for number in range(5):
+            sender.send(B, str(number))
+        self.assertEqual(reader.inbox()["waiting"], 2)
+        self.assertNotIn("waiting", reader.inbox(limit=5))
+        page = reader.inbox(new=True)
+        self.assertEqual(page["waiting"], 2)
+        self.assertNotIn("waiting", reader.inbox(new=True, receipt=page["receipt"]))
+        result = subprocess.run([sys.executable, SCRIPTS / "board.py", "--me", B, "inbox"], capture_output=True,
+                                encoding="utf-8", env=dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home)))
+        self.assertEqual(len(json.loads(result.stdout)), 3)
+        self.assertIn("2 more", result.stderr)
+
+    def test_likely_typing_mistakes_are_mentioned(self):
+        self.open("Codex | review").sessions()
+        sender = self.open("Claude | review")
+        self.assertIn("Codex | review?", sender.send("Codex | reviews", "hi")["note"])
+        for name in ("codex | REVIEW", "Codex | design", "Codex", "Gemini | review"):
+            self.assertNotIn("note", sender.send(name, "hi"))
+        self.assertIn("note", sender.send("Codex | reveiw", "hi", copies=["Gemini | c"]))
+
     def test_shared_claims_have_one_winner(self):
         mid = self.open(A).send("Claude", "Anyone?")["queued"]
         self.open(B).ack(mid)

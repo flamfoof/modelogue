@@ -34,6 +34,7 @@ Running setup again is safe. It leaves these alone and tells you:
 - an entry you customized, when you ask for a new session name. This includes Codex tool approvals you saved. Edit the name after `--me` in that entry yourself.
 - a Claude Code entry in `.mcp.json` or your user settings, unless you give a session name
 - a separate copy of the skill
+- a Codex entry in the project's own `.codex/config.toml`
 - a pinned model, even if your client no longer lists it
 
 With Python 3.10, setup cannot read all Codex settings, so it never renames an existing Codex entry.
@@ -51,17 +52,17 @@ Your assistant may ask before each Modelogue call. Reading mail is reasonable to
 python /path/to/modelogue/modelogue/scripts/guided_setup.py --undo
 ```
 
-Run this in each project you set up. After showing the list and asking, it removes the skill links, the Codex entry and this project's Claude Code entry, including any changes you made to those entries. Entries you added to `.mcp.json` stay, so remove them by hand.
+Run this in each project you set up. It lists any other projects that still have an entry. After showing the list and asking, it removes the skill links, the Codex entry and this project's Claude Code entry, including any changes you made to those entries. Entries you added to `.mcp.json` stay, so remove them by hand.
 
 Your mail and discussion settings also stay. To delete them, delete the `.modelogue` folder in your home folder. That cannot be undone.
 
 ## Move the folder
 
-Your assistants use the folder where it is, so undo first. Run `--undo` in each project, move the folder, then run setup again. If you already moved it, move it back before you undo.
+Your assistants use the folder where it is, so undo first. Run `--undo` in each project, move the folder, then run setup again. If you already moved it, run `--undo` from the new location. It also removes links and entries whose folder no longer exists.
 
 ## Update
 
-Run `git pull` in the Modelogue folder, then restart your assistants. Your mail and settings stay. If you copied the skill folder during installation, copy it again. If you added the MCP server by hand before v0.12.1, add the `--directory` part shown under [The MCP server](#the-mcp-server). Setup does not add it for you, even if it says the entry is ready.
+Run `git pull` in the Modelogue folder, then restart your assistants. Your mail and settings stay. If you copied the skill folder during installation, copy it again. If you added the MCP server by hand before v0.12.1, add the `--directory` part shown under [The MCP server](#the-mcp-server). Setup tells you when it is missing, but does not change an entry you wrote.
 
 To see your version, run `git describe --tags` there. Changes are listed under [Releases](https://github.com/flamfoof/modelogue/releases).
 

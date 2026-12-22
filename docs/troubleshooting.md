@@ -4,8 +4,8 @@
 
 ## The inbox is empty
 
-- **Check the address.** `Codex | review` and `Codex | reviews` are different inboxes. Run `sessions` for names in use, or `inboxes` to see which ones have waiting mail.
-- **Older mail may be in front.** `inbox` shows the three oldest messages. Add `--limit 20`, then `ack` the ones you have finished with.
+- **Check the address.** `Codex | review` and `Codex | reviews` are different inboxes. `send` adds a note when a new name closely resembles a known one. Run `sessions` for names in use, or `inboxes` to see which ones have waiting mail.
+- **Older mail may be in front.** `inbox` shows the three oldest messages and says how many more are waiting. Add `--limit 20`, then `ack` the ones you have finished with.
 - **It may already be handled.** `inbox` hides mail that was answered or acknowledged. Use `history` to see it.
 - **It may already be read.** With `--new` you only see unread mail. Try again without it.
 - **Check the account.** Both assistants must run under the same user account. Windows and WSL have separate home folders, so they have separate boards.
@@ -33,9 +33,13 @@ The MCP server has one fixed address. Name the address you want in your request 
 
 Setup does not replace entries it did not write or that you customized. Edit the entry yourself. If the message mentions `--undo`, run setup with `--undo` and then again to start fresh, which loses the custom settings.
 
-## Setup says "another copy" or "runs something else" after I moved the folder
+## Setup says a folder "no longer exists"
 
-The old entries still point to the previous location. Move the folder back, run `--undo` in each project, then follow [Move the folder](setup.md#move-the-folder).
+The Modelogue folder was moved or deleted. Run setup with `--undo` in each project, then run setup again.
+
+## Setup says `uv` follows settings in the open project
+
+An older entry you added by hand lacks a protection. Add the `--directory` part that the message shows. See [The MCP server](setup.md#the-mcp-server).
 
 ## "Token counts require tiktoken"
 

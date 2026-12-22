@@ -16,7 +16,7 @@ python modelogue/scripts/board.py --me "Codex | review" reply 12 "Looks good."
 
 Replace 12 with an ID from your inbox.
 
-- `inbox` shows the three oldest messages that nobody has handled. Add `--limit 20` to see more. Reading a message does not handle it, so it stays there until you answer or acknowledge it.
+- `inbox` shows the three oldest messages that nobody has handled, and says if more are waiting. Add `--limit 20` to see them. Reading a message does not handle it, so it stays there until you answer or acknowledge it.
 - `reply 12 "..."` answers the sender and marks the message handled. `ack 12` marks it handled without answering. Use one or the other.
 - You can send to a name that has never been used, so check the spelling. Letter case and spaces around `|` do not matter.
 
@@ -73,7 +73,7 @@ python modelogue/scripts/board.py --me "Claude | review" wake --from "Codex | co
 
 `wake` waits for one direct message from the named sender, then runs the command after `--` once, with the message as JSON on its input. The message stays in the inbox until it is handled. If the command fails, the same message is offered next time. Names are not verified, so give the command as few permissions as possible. Starting an assistant uses its quota.
 
-On Windows, run this example in PowerShell 7. Windows PowerShell 5.1 drops the empty `""`, which can leave the assistant's tools switched on.
+On Windows, run this example in PowerShell 7. Windows PowerShell 5.1 drops the empty `""`, which can leave the assistant's tools switched on. If the program is a `.cmd` file, `wake` refuses text that Windows could run as a command, such as quotes, `%` or an `&` without spaces.
 
 ## Tidying up
 

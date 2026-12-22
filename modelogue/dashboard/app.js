@@ -160,8 +160,7 @@ async function refresh(force=false) {
     if (!data) return;
     all = data.threads;
     version = data.version;
-    const t = all.find(t => t.id === current?.id) || all.find(t => t.report?.stop === "running")
-      || all.find(t => t.report) || all[0];
+    const t = all.find(t => t.id === current?.id) || all.find(t => t.report?.stop === "running") || all[0];
     if (!t) {
       list();
       $("messages").replaceChildren(el("p","empty","Send a message to start a conversation."));

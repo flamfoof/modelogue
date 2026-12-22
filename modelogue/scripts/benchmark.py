@@ -40,15 +40,20 @@ RULE = " End every proposal with one line in the form ANSWER: value."
 
 
 def passed(task, text):
-    answers = re.findall(r"^ANSWER:(.*)$", text or "", re.MULTILINE)
-    return bool(answers) and re.sub(r"\s", "", answers[-1]) == re.sub(r"\s", "", task.answer)
+    """Compare the last answer line, ignoring spacing, Markdown and dash style."""
+    def plain(value):
+        return re.sub(r"[\u2010-\u2015\u2212]", "-", re.sub(r"[\s*`]", "", value)).rstrip(".")
+
+    answers = re.findall(r"^[\s*`]*ANSWER:(.*)$", text or "", re.MULTILINE)
+    return bool(answers) and plain(answers[-1]) == plain(task.answer)
 
 
 def measure(task, profile, args, remaining, profiles, encoding, ask):
     """Run one handoff and return its result row."""
-    seconds = []
+    seconds, turns = [], []
 
     def timed(*positional, **options):
+        turns.append(options["turn"])
         start = time.monotonic()
         try:
             return ask(*positional, **options)
@@ -61,7 +66,12 @@ def measure(task, profile, args, remaining, profiles, encoding, ask):
                         usage_limit=remaining, agent_budget=None, profiles=chosen)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         with board.open_board(Path(folder)) as db:
-            report = conversation.converse(db, request, encoding, board.run, timed)
+            try:
+                report = conversation.converse(db, request, encoding, board.run, timed)
+            except KeyboardInterrupt:
+                # Finished calls already cost tokens, so keep what is known about them.
+                report = dict(stop="interrupted", turns=turns, answer=None, tokens=None, usage_complete=False,
+                              usage_tokens=sum(turn.get("usage_tokens") or 0 for turn in turns))
     measured = [turn["usage"] for turn in report["turns"] if turn.get("usage")]
     costs = [turn["reported_cost_usd"] for turn in report["turns"] if "reported_cost_usd" in turn]
     return dict(task=task.name, profile=profile, stop=report["stop"], error=report.get("error"),
@@ -95,8 +105,14 @@ def benchmark(args, ask):
     profiles = list(dict.fromkeys(args.profile or model_settings.PROFILES))
     if min(args.turns, args.budget, args.repeat) < 1 or (args.usage_limit is not None and args.usage_limit < 1):
         raise ValueError("Limits must be positive")
-    # Interleave profiles so an early stop still leaves comparable groups.
-    runs = [(task, profile) for _ in range(args.repeat) for task in TASKS for profile in profiles]
+    if args.turns < 2:
+        raise ValueError("Agreement needs at least 2 turns")
+    # Interleave profiles so an early stop still leaves comparable groups. Rotate them because
+    # a provider can cache the shared prompt, which favors whichever profile runs later.
+    runs = []
+    for index, task in enumerate(TASKS * args.repeat):
+        shift = index % len(profiles)
+        runs += [(task, profile) for profile in profiles[shift:] + profiles[:shift]]
     print(f"{len(runs)} handoffs, at most {len(runs) * args.turns} model calls. "
           f"Profiles: {', '.join(profiles)}. Tasks: {', '.join(task.name for task in TASKS)}.")
     if not args.run:
@@ -108,10 +124,18 @@ def benchmark(args, ask):
     output = args.output or folder / f"benchmark-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.json"
     if output.exists():
         raise ValueError(f"{output} already exists")
+    # Find every problem that needs no model before the first call.
     settings = model_settings.load(folder / "models.json")
+    for name in (PEER, ME):
+        client = name.split(" | ")[0].lower()
+        if not conversation.find(client):
+            raise ValueError(f"{client} was not found on PATH")
+        for profile in profiles:
+            model_settings.choose(folder / "models.json", name, None, model_settings.PROFILES[profile])
     encoding = board.load_tokenizer()
     output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    rows, remaining = [], args.usage_limit
+    output.open("x").close()
+    rows, remaining, failed = [], args.usage_limit, False
     for task, profile in runs:
         row = measure(task, profile, args, remaining, settings, encoding, ask)
         rows.append(row)
@@ -121,12 +145,15 @@ def benchmark(args, ask):
         print(f"{task.name} {profile}: {'passed' if row['passed'] else 'failed'}, {row['stop']}, "
               f"{row['usage_tokens']} tokens" + (f", {row['error']}" if row["error"] else ""), flush=True)
         remaining -= row["usage_tokens"]
-        if row["stop"] == "error" or not row["usage_complete"] or remaining <= 0:
+        failed = row["stop"] in ("error", "interrupted") or not row["usage_complete"]
+        if failed or remaining <= 0:
             if len(rows) < len(runs):
-                print(f"Stopped early after {len(rows)} of {len(runs)} handoffs.")
+                reason = "Interrupted" if row["stop"] == "interrupted" else "Stopped early"
+                print(f"{reason} after {len(rows)} of {len(runs)} handoffs.")
             break
     summarize(rows)
     print(f"Saved {output}")
+    return failed
 
 
 def main(argv=None, ask=conversation.ask):
@@ -140,11 +167,10 @@ def main(argv=None, ask=conversation.ask):
     parser.add_argument("--output", type=Path, help="New JSON results file (default in ~/.modelogue)")
     args = parser.parse_args(argv)
     try:
-        benchmark(args, ask)
+        return 1 if benchmark(args, ask) else 0
     except (ValueError, OSError) as error:
         print(f"Benchmark stopped: {error}", file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":

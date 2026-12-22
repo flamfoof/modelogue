@@ -82,8 +82,9 @@ class BenchmarkTest(Disposable):
         super().setUp()
         self.output = self.home / "result.json"
         self.calls = []
+        self.missing = None
 
-    def run_benchmark(self, *args, answer=None, usage=10, code=0):
+    def run_benchmark(self, *args, answer=None, usage=10, code=0, answer_with=None):
         """Answer every task correctly unless told otherwise."""
         def ask(address, task, proposal, remaining, context=None, *, turn):
             self.calls.append((address, turn["requested"]))
@@ -94,8 +95,10 @@ class BenchmarkTest(Disposable):
 
         encoding = SimpleNamespace(encode_ordinary=str.split)
         output = io.StringIO()
-        with patch.object(board, "load_tokenizer", return_value=encoding), redirect_stdout(output):
-            self.assertEqual(benchmark.main(["--output", str(self.output), *args], ask=ask), code, output.getvalue())
+        with (patch.object(board, "load_tokenizer", return_value=encoding), redirect_stdout(output),
+              patch.object(conversation, "find", lambda name: None if name == self.missing else name)):
+            self.assertEqual(benchmark.main(["--output", str(self.output), *args], ask=answer_with or ask), code,
+                             output.getvalue())
         return output.getvalue()
 
     def test_plan_makes_no_calls(self):
@@ -132,7 +135,7 @@ class BenchmarkTest(Disposable):
         self.assertEqual(len(json.loads(self.output.read_text())["runs"]), 2)
 
     def test_unknown_usage_stops_everything(self):
-        self.assertIn("Stopped early", self.run_benchmark("--run", "--usage-limit", "100000", usage=0))
+        self.assertIn("Stopped early", self.run_benchmark("--run", "--usage-limit", "100000", usage=0, code=1))
         self.assertEqual(len(self.calls), 1)
 
     def test_existing_results_are_not_overwritten(self):
@@ -148,11 +151,57 @@ class BenchmarkTest(Disposable):
         self.assertIn("1 incomplete handoff", output)
         self.assertNotIn("0/1", output)
 
+    def test_problems_are_found_before_spending(self):
+        run = ("--run", "--usage-limit", "100000")
+        self.missing = "codex"
+        self.run_benchmark(*run, code=1)
+        self.missing = None
+        self.run_benchmark(*run, "--turns", "1", code=1)
+        self.run_benchmark(*run, "--output", str(self.home / "bad\0name.json"), code=1)
+        (self.home / "models_cache.json").write_text(json.dumps(dict(fetched_at="today", models=[
+            dict(slug="small", visibility="list", supported_reasoning_levels=[dict(effort="low")])])))
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps(dict(Codex=dict(model="small"))))
+        self.run_benchmark(*run, code=1)
+        self.assertEqual(self.calls, [])
+
+    def test_profile_order_rotates(self):
+        self.run_benchmark("--run", "--usage-limit", "100000")
+        rows = json.loads(self.output.read_text())["runs"]
+        self.assertEqual({row["profile"] for row in rows[::3]}, {"economy", "balanced", "performance"})
+
+    def test_interrupted_handoff_is_recorded(self):
+        def ask(address, task, proposal, remaining, context=None, *, turn):
+            if proposal:
+                raise KeyboardInterrupt
+            return "ANSWER: 2", dict(input=10, cache_read=0, cache_write=0, output=1)
+
+        output = self.run_benchmark("--run", "--usage-limit", "100000", answer_with=ask, code=1)
+        row, = json.loads(self.output.read_text())["runs"]
+        self.assertEqual((row["stop"], row["usage_tokens"], row["usage_complete"]), ("interrupted", 11, False))
+        self.assertIn("Interrupted", output)
+
     def test_scoring_reads_only_the_final_answer_line(self):
         task = next(t for t in benchmark.TASKS if t.name == "blockers")
-        self.assertTrue(benchmark.passed(task, "ANSWER: 9\nANSWER:  2 "))
+        for right in ("ANSWER: 9\nANSWER:  2 ", "ANSWER: 2.", "**ANSWER: 2**", "**ANSWER:** `2`"):
+            self.assertTrue(benchmark.passed(task, right), right)
+        schedule = next(t for t in benchmark.TASKS if t.name == "schedule")
+        self.assertTrue(benchmark.passed(schedule, "ANSWER: 14:15\u201314:50"))
+        self.assertFalse(benchmark.passed(schedule, "ANSWER: 14:15-14:5"))
         for wrong in ("ANSWER: 2\nANSWER: 9", "The answer is 2", "", None):
             self.assertFalse(benchmark.passed(task, wrong))
+
+
+@unittest.skipIf(os.name == "nt", "Windows stops the tree by process ID")
+class LauncherScriptTest(Disposable):
+    def test_timeout_stops_the_program_behind_a_script(self):
+        marker, script = self.home / "finished.txt", self.home / "claude"
+        script.write_text(f"#!/bin/sh\n(sleep 3; echo done > '{marker}') &\nwait\n")
+        script.chmod(0o755)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            conversation.launch([str(script)], timeout=1)
+        time.sleep(3)
+        self.assertFalse(marker.exists())
 
 
 @unittest.skipUnless(os.name == "nt", "Batch files only exist on Windows")
@@ -197,6 +246,23 @@ else:
         result = call("Codex | b", "wake", "--from", "Claude | a", "--wait", "1", "--", "tool")
         self.assertEqual((result.returncode, result.stdout.split("\n")[:2]), (0, ["tools", "helper tools"]), result.stderr)
         self.assertIn("not found", call("Codex | b", "wake", "--from", "Claude | a", "--wait", "1", "--", "nothing").stderr)
+
+    def test_batch_clients_in_unusual_folders(self):
+        folder = self.home / "Tom&Jerry(1)"
+        folder.mkdir()
+        (folder / "claude.cmd").write_text("@echo ok\n")
+        with patch.dict(os.environ, PATH=str(folder)), tempfile.TemporaryFile() as sink:
+            result = conversation.launch([conversation.find("claude"), "a b", ""], stdout=sink, timeout=20)
+            sink.seek(0)
+            self.assertEqual((result.returncode, sink.read().strip()), (0, b"ok"))
+
+    def test_wake_refuses_arguments_a_batch_file_would_run(self):
+        (self.home / "tool.cmd").write_text("@echo %*\n")
+        result = subprocess.run([sys.executable, SCRIPTS / "board.py", "--me", "Codex | b", "wake", "--from", "Claude | a",
+                                 "--wait", "1", "--", str(self.home / "tool.cmd"), "a&echo:INJECTED"],
+                                capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("batch file", result.stderr)
 
     def test_empty_extensions_are_ignored(self):
         (self.home / "claude").write_text("#!/bin/sh")

@@ -224,6 +224,9 @@ def perform(db, args):
         return wait_for_mail(db, args, run)
     with db:
         result = run(db, args)
+        if args.action == "send":
+            note = mailboxes.likely_typo(db, args.me, [args.to, *(getattr(args, "cc", None) or [])])
+            result.update(note and {"note": note} or {})
     if args.action in ("send", "reply"):
         for who in result["to"] if "thread" in result else [args.to]:
             if who != args.me or "thread" not in result:
@@ -323,11 +326,15 @@ def main():
             parser.error("wake requires named --me and --from addresses")
         if len(args.command) < 2 or args.command[0] != "--":
             parser.error("wake needs -- followed by a local command")
-        from conversation import find, protected
+        from programs import check_arguments, command_line, find, protected
         # A path is the operator's explicit choice. A bare name must come from PATH.
         program = find(args.command[1]) or (args.command[1] if Path(args.command[1]).name != args.command[1] else None)
         if not program:
             parser.error(f"{args.command[1]} was not found on PATH")
+        try:
+            check_arguments(program, args.command[2:])
+        except ValueError as error:
+            parser.error(str(error))
     if args.max_tokens is not None and args.max_tokens < 1:
         parser.error("--max-tokens must be positive")
     folder = Path.home() / ".modelogue"
@@ -376,11 +383,16 @@ def main():
                 sys.stdout.reconfigure(encoding="utf-8")
             if args.action == "wake" and result:
                 # The local operator chooses argv. Only stdin contains peer data.
-                child = subprocess.run([program, *args.command[2:]], input=json.dumps(result[0]).encode(), env=protected())
+                child = subprocess.run(command_line([program, *args.command[2:]]), env=protected(),
+                                       input=json.dumps(result[0]).encode())
                 if child.returncode:
                     raise SystemExit(child.returncode)
             else:
                 print(output, flush=True)
+            waiting = args.action == "inbox" and result and mailboxes.waiting(db, args.me, result[-1]["id"])
+            if waiting:
+                print(f"{waiting} more waiting. Add --limit to see more, and ack mail you have finished with.",
+                      file=sys.stderr)
             save_progress(db, args, result)
     except (ValueError, OSError, sqlite3.Error) as error:
         parser.error(str(error))

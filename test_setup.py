@@ -216,6 +216,103 @@ class SetupTest(unittest.TestCase):
             self.run_setup("--apply", "--client", "codex")
         self.assertFalse((self.project / "planted.txt").exists())
 
+    @unittest.skipUnless(sys.version_info >= (3, 11), "Reading Codex settings needs tomllib")
+    def test_codex_project_entries_are_respected(self):
+        entry = dict(command="uv", args=["python", str(guided_setup.SERVER), "--me", "Codex | shared"])
+        (self.project / ".codex").mkdir()
+        (self.project / ".codex/config.toml").write_text(
+            f"[mcp_servers.modelogue]\ncommand = 'uv'\nargs = {json.dumps(entry['args'])}\n")
+        # Codex merges project settings into what it reports.
+        (self.root / "codex/stub.json").write_text(json.dumps(dict(modelogue=entry)))
+        before = self.snapshot()
+        for options in (["--session", "mine"], ["--undo"]):
+            output = self.run_setup("--apply", "--client", "codex", *options)
+            self.assertIn(".codex", output)
+            self.assertIn("left alone", output)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_changes_that_do_not_take_effect_are_reported(self):
+        with patch.object(guided_setup.Codex, "add", staticmethod(lambda project, command: None)):
+            self.assertIn("did not take effect", self.run_setup("--apply", "--client", "codex", code=1))
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), "Changing a Codex address needs tomllib")
+    def test_interrupted_address_change_restores_the_entry(self):
+        self.run_setup("--apply", "--client", "codex", "--session", "first")
+        codex, calls = guided_setup.Codex, []
+
+        def add(project, command, original=codex.add):
+            calls.append(command)
+            if len(calls) == 1:
+                raise KeyboardInterrupt
+            original(project, command)
+
+        with patch.object(codex, "add", staticmethod(add)):
+            self.run_setup("--apply", "--session", "second", "--client", "codex", code=1)
+        self.assertEqual(self.entries()["codex"], "Codex | first")
+
+    def test_unreadable_project_settings_name_the_file(self):
+        path = self.project / ".mcp.json"
+        for content in ("{", "[]"):
+            path.write_text(content)
+            self.assertIn(".mcp.json", self.run_setup("--apply", "--client", "claude", code=1))
+        path.write_text("{}", encoding="utf-8-sig")
+        self.run_setup("--apply", "--client", "claude")
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), "Reading Codex settings needs tomllib")
+    def test_an_empty_tool_list_is_a_setting(self):
+        self.run_setup("--apply", "--client", "codex", "--session", "first")
+        (self.root / "codex/config.toml").write_text('[mcp_servers.modelogue]\ncommand = "x"\nenabled_tools = []\n')
+        self.assertIn("left alone", self.run_setup("--apply", "--client", "codex", "--session", "second"))
+
+    def test_older_entries_that_follow_project_settings_are_reported(self):
+        entry = dict(command="uv", args=["run", "--no-project", "python", str(guided_setup.SERVER), "--me", "Codex | old"])
+        (self.root / "codex/stub.json").write_text(json.dumps(dict(modelogue=entry)))
+        before = self.snapshot()
+        self.assertIn("--directory", self.run_setup("--apply", "--client", "codex"))
+        self.assertEqual(self.snapshot(), {**self.snapshot(), **before})
+        entry["args"][1:1] = ["--directory", str(guided_setup.SKILL)]
+        (self.root / "codex/stub.json").write_text(json.dumps(dict(modelogue=entry)))
+        self.assertNotIn("--directory", self.run_setup("--apply", "--client", "codex"))
+
+    def test_undo_names_other_projects(self):
+        other = self.root / "other"
+        other.mkdir()
+        self.run_setup("--apply", "--client", "claude")
+        self.run_setup("--apply", "--client", "claude", "--project", str(other))
+        self.assertIn("my project", self.run_setup("--undo", "--apply", "--client", "claude", "--project", str(other)))
+        self.assertNotIn("other", self.run_setup("--undo", "--client", "claude").replace("another", ""))
+
+    def test_undo_removes_entries_for_a_folder_that_moved(self):
+        self.run_setup("--apply", "--session", "first")
+        gone = self.root / "gone/modelogue"
+        self.edit_entries(lambda entry: entry.update(
+            args=[str(gone / "scripts/mcp_server.py") if arg == str(guided_setup.SERVER) else arg for arg in entry["args"]]))
+        for path in self.skills():
+            guided_setup.unlink(path)
+        gone.mkdir(parents=True)
+        with patch.object(guided_setup, "SKILL", gone):
+            for path in self.skills():
+                guided_setup.link(path)
+        gone.rmdir()
+        self.assertEqual(self.run_setup("--apply").count("no longer exists"), 4)
+        self.run_setup("--undo", "--apply")
+        self.assertFalse(any(os.path.lexists(path) for path in self.skills()))
+        self.assertIn("not registered", self.run_setup("--undo"))
+        self.run_setup("--apply")
+        self.assertEqual(len(self.entries()), 2)
+
+    def test_ends_with_a_message_to_try(self):
+        self.assertIn("/modelogue Ask Codex | demo", self.run_setup("--apply", "--session", "demo"))
+        self.assertNotIn("/modelogue Ask", self.run_setup("--session", "demo"))
+
+    @unittest.skipUnless(os.name == "nt", "Batch files only exist on Windows")
+    def test_batch_clients_in_unusual_folders(self):
+        folder = self.root / "Tom&Jerry(1)"
+        (self.root / "bin").rename(folder)
+        with patch.dict(os.environ, PATH=str(folder)):
+            self.run_setup("--apply")
+            self.assertEqual(len(self.entries()), 2)
+
     def test_uv_ignores_settings_in_the_current_folder(self):
         with patch.object(guided_setup, "find", lambda name: name):
             command = REAL_LAUNCHER()
@@ -339,7 +436,7 @@ class SetupTest(unittest.TestCase):
 
     def test_prompts_then_confirms(self):
         self.catalog("sol")
-        answers = {"label": "typed", "Codex model": "sol", "Codex profile": "Economy", "Apply": "y"}
+        answers = {"Session name": "typed", "Codex model": "sol", "Codex profile": "Economy", "Apply": "y"}
 
         def ask(prompt):
             return next((v for k, v in answers.items() if k in prompt), "")

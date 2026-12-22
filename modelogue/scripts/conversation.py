@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Bounded, text-only discussion between local Codex and Claude CLIs."""
 import json
-import os
-import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -11,6 +9,7 @@ from pathlib import Path
 
 import mailboxes
 import model_settings
+from programs import find, launch
 
 
 PROMPT = (
@@ -19,42 +18,6 @@ PROMPT = (
     "existing proposal in full, output only AGREE. Otherwise output a concise, "
     "complete standalone proposal."
 )
-
-
-def find(name):
-    """Look up a program on PATH. Python and Windows also search the current folder, where a project could plant one."""
-    if os.name != "nt" or os.path.dirname(name):
-        return shutil.which(name)
-    extensions = [part for part in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").lower().split(";") if part]
-    if os.path.splitext(name)[1].lower() in extensions:
-        extensions = [""]
-    for folder in os.environ.get("PATH", "").split(os.pathsep):
-        folder = folder.strip('"')
-        for extension in extensions if os.path.isabs(folder) else ():
-            if os.path.isfile(path := os.path.join(folder, name + extension)):
-                return path
-    return None
-
-
-def protected():
-    """Environment that stops Windows batch files from starting programs found in the current folder."""
-    return dict(os.environ, NoDefaultCurrentDirectoryInExePath="1")
-
-
-def launch(command, *, timeout, **options):
-    """Run a client, and stop everything it started if it takes too long."""
-    process = subprocess.Popen(command, **options)
-    try:
-        process.wait(timeout)
-    except BaseException:
-        if os.name == "nt":
-            # Killing a batch file alone leaves the client behind it running and spending.
-            taskkill = os.path.join(os.environ["SYSTEMROOT"], "System32", "taskkill.exe")
-            subprocess.run([taskkill, "/T", "/F", "/PID", str(process.pid)], capture_output=True)
-        process.kill()
-        process.wait()
-        raise
-    return process
 
 
 def ask(address, task, proposal, remaining, context=None, *, turn=None):

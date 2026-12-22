@@ -9,6 +9,8 @@ Run commands from the Modelogue folder. Results are printed as JSON.
 | `queued` | ID of the message you just sent |
 | `reply_to` | ID of the message this one answers, or `null` |
 | `handled_by` | Session that answered or acknowledged it, or `null` |
+| `note` | Appears after `send` when the address may contain a typing mistake |
+| `waiting` | MCP only. Number of unhandled messages beyond this page. The command line prints it separately. |
 
 ## Board commands
 

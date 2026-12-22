@@ -86,6 +86,11 @@ class Adapter:
             self.confirm(receipt)
         rows, args = self.perform(action, **vars(page))
         result = {"messages": rows}
+        if action == "inbox" and rows:
+            with board.open_board(self.folder) as db:
+                more = board.mailboxes.waiting(db, self.me, rows[-1]["id"])
+            if more:
+                result["waiting"] = more
         if new and rows:
             token = secrets.token_urlsafe(9)
             with self.lock:

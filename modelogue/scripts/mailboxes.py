@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Per-address views of shared, direct and group mail."""
+import difflib
 import hashlib
 import json
 
@@ -61,6 +62,22 @@ def pending(db, me, after, limit):
                                           (*pending_ids(me, after), limit))]
 
 
+def waiting(db, me, after):
+    return db.execute("SELECT count(*)" + PENDING, pending_ids(me, after)).fetchone()[0]
+
+
+def likely_typo(db, me, names):
+    """Mention a recipient nobody has used when it closely resembles the same client's known session."""
+    known = {row[0].lower(): row[0] for row in db.execute("SELECT address FROM sessions")}
+    for name in names:
+        client = name.split(" | ")[0].lower() + " | "
+        others = [key for key in known if key.startswith(client) and key != me.lower()]
+        close = difflib.get_close_matches(name.lower(), others, 1, 0.85) if name.lower() not in known else []
+        if close:
+            return f"No session has used {name} yet. Did you mean {known[close[0]]}?"
+    return None
+
+
 def directory(db):
     rows = db.execute("""
         WITH names(address) AS (
@@ -79,8 +96,7 @@ def directory(db):
         LEFT JOIN mailbox_state b ON b.address=n.address
         LEFT JOIN activity a ON a.address=n.address COLLATE NOCASE
         GROUP BY n.address COLLATE NOCASE ORDER BY last_message_utc DESC""").fetchall()
-    return [dict(r, pending=db.execute("SELECT count(*)" + PENDING,
-                                      pending_ids(r["address"], 0)).fetchone()[0]) for r in rows]
+    return [dict(r, pending=waiting(db, r["address"], 0)) for r in rows]
 
 
 def manage(db, args):
