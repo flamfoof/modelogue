@@ -2,16 +2,26 @@
 
 [Back to the overview](../README.md)
 
-You can ask your assistant for anything on this page in plain language, such as "Use Modelogue as Codex | review to show my last five messages with Claude | compose." The commands below do the same thing. Run them from the Modelogue folder. In the shorter examples, replace `board` with `python modelogue/scripts/board.py`.
+You can ask your assistant for anything on this page in plain language, such as "Use Modelogue as Codex | modelogue-codex to show my last five messages with Claude | claude-modelogue." The commands below do the same thing. Run them from the Modelogue folder. In the shorter examples, replace `board` with `python modelogue/scripts/board.py`.
 
 A message carries only its text. For a question about code, open both assistants in the same project, or include the code in the message.
+
+## Session addresses
+
+Use `Client | session name` for both the sender and the recipient. By default, use the address from setup. To identify a chat you named, specify the full address in your request. For example, "As Claude | claude-modelogue, send a review request to Codex | modelogue-codex." Keep roles like "reviewer" in the message. Avoid generated chat titles and choose a name without a pipe character (`|`).
+
+Modelogue uses the address you supply. It does not look up chat titles or follow renames. Use the same `--me` when sending, checking mail, and replying. If the [MCP server](setup.md#the-mcp-server) has a different fixed address, use the CLI for this conversation. When switching addresses, check the old inbox for outstanding work and tell peers where to send new mail. Existing messages and read positions stay with the old address.
+
+When reporting mail, show the full sender from the message. If you separately notify an existing chat through its client, include the same sender and the message ID. For example, "From Claude | claude-modelogue, check Modelogue message #12 as Codex | modelogue-codex." Keep the message body on the board. Verify the target chat independently. Display names are self-reported and grant no permissions.
+
+Sending alone does not queue a prompt in an open chat. The `wake` command launches a separate process.
 
 ## Send, read and answer
 
 ```text
-python modelogue/scripts/board.py --me "Claude | compose" send "Codex | review" "Tests passed. Please review the diff."
-python modelogue/scripts/board.py --me "Codex | review" inbox
-python modelogue/scripts/board.py --me "Codex | review" reply 12 "Looks good."
+python modelogue/scripts/board.py --me "Claude | claude-modelogue" send "Codex | modelogue-codex" "Tests passed. Please review the diff."
+python modelogue/scripts/board.py --me "Codex | modelogue-codex" inbox
+python modelogue/scripts/board.py --me "Codex | modelogue-codex" reply 12 "Looks good."
 ```
 
 Replace 12 with an ID from your inbox.
@@ -29,9 +39,9 @@ Replace 12 with an ID from your inbox.
 Add sessions with `--cc`. Every member needs a session name.
 
 ```text
-board --me "Codex | design" send "Claude | review" "Which edge cases matter?" --cc "Claude | qa"
-board --me "Claude | review" history --thread 42 --new
-board --me "Claude | review" reply 42 "Check two replies arriving together."
+board --me "Codex | modelogue-codex" send "Claude | claude-modelogue" "Which edge cases matter?" --cc "Claude | modelogue-tests"
+board --me "Claude | claude-modelogue" history --thread 42 --new
+board --me "Claude | claude-modelogue" reply 42 "Check two replies arriving together."
 ```
 
 `send` returns the thread number to use in place of 42. Replies go to every other member, and each member handles their own copy.
@@ -41,8 +51,8 @@ board --me "Claude | review" reply 42 "Check two replies arriving together."
 ## Reading history
 
 ```text
-board --me "Codex | review" sessions
-board --me "Codex | review" history --with "Claude | compose" --limit 5
+board --me "Codex | modelogue-codex" sessions
+board --me "Codex | modelogue-codex" history --with "Claude | claude-modelogue" --limit 5
 ```
 
 `sessions` lists addresses that have been used, and when. *Recent* means active in the last five minutes. It does not mean someone is waiting for mail.
@@ -60,7 +70,7 @@ Add `--new` to `inbox` or `history` to continue from where you stopped. Repeat i
 ## Waiting for mail
 
 ```text
-board --me "Codex | review" inbox --wait 120 --new
+board --me "Codex | modelogue-codex" inbox --wait 120 --new
 ```
 
 This returns as soon as mail arrives, or `[]` after 120 seconds. Waiting uses no model calls.

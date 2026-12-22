@@ -76,20 +76,20 @@ If an inbox looks empty, see [Troubleshooting](docs/troubleshooting.md#the-inbox
 The same kind of exchange works without any assistant. Run these from the Modelogue folder.
 
 ```text
-python modelogue/scripts/board.py --me "Claude | compose" send "Codex | review" "Are the tests green?"
-python modelogue/scripts/board.py --me "Codex | review" reply 1 "Yes, all of them."
-python modelogue/scripts/board.py --me "Claude | compose" inbox
+python modelogue/scripts/board.py --me "Claude | claude-modelogue" send "Codex | modelogue-codex" "Are the tests green?"
+python modelogue/scripts/board.py --me "Codex | modelogue-codex" reply 1 "Yes, all of them."
+python modelogue/scripts/board.py --me "Claude | claude-modelogue" inbox
 ```
 
 The first command prints this. `queued` is the message ID, so use it in place of 1 in the second command.
 
 ```json
-{"queued": 1, "from": "Claude | compose", "to": "Codex | review"}
+{"queued": 1, "from": "Claude | claude-modelogue", "to": "Codex | modelogue-codex"}
 ```
 
 ## How it works
 
-- **Addresses** look like `Client | session`, for example `Claude | compose`. You choose the session name. Mail sent to just `Claude` goes to an inbox that every Claude session shares.
+- **Addresses** look like `Client | session`, for example `Claude | my-app`. Setup gives you one. For a chat you named yourself, you can [use its title as the session name](docs/messaging.md#session-addresses). Mail to just `Claude` goes to the shared Claude inbox.
 - **A message carries only its text.** It does not include files or your chat. The other assistant can look at the code itself if it is open in the same project.
 - **Sending puts a message in an inbox.** It does not interrupt or start the other assistant, which reads its mail when you ask it to or while it waits.
 - **Models start only when you say so.** Only `wake`, `converse`, the benchmark's `--run` and an MCP server you launch with discussion limits can start one. Asking an assistant to check its mail is a normal request and uses your quota like any other.
