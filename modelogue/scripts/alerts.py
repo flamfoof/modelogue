@@ -10,6 +10,7 @@ conversations. They do not stop other programs under the same account.
 """
 import json
 import os
+import random
 import re
 import sqlite3
 import subprocess
@@ -130,6 +131,11 @@ def check(args):
         raise ValueError("An alert needs one other named session as recipient")
 
 
+def release(folder, address, lease):
+    with store(folder) as db:
+        db.execute("UPDATE routes SET sending=NULL WHERE address=? AND sending=?", (address, lease))
+
+
 @contextmanager
 def turn(folder, address):
     """Let one alert at a time go to a chat. Yields its route, or None.
@@ -143,8 +149,12 @@ def turn(folder, address):
             if not route:
                 break
             if (route["sending"] or 0) <= time.time():
-                # The time limit frees the chat again if this process is killed.
-                db.execute("UPDATE routes SET sending=? WHERE address=?", (time.time() + LEASE, address))
+                # The time limit frees the chat again if this process is killed. The fraction tells holders apart.
+                lease = time.time() + LEASE + random.random() / 1000
+                db.execute("UPDATE routes SET sending=? WHERE address=?", (lease, address))
+                if route["sending"]:
+                    # The last sender never finished, so its alert may not have arrived.
+                    db.execute("UPDATE routes SET waiting=NULL WHERE address=?", (address,))
                 break
         if time.monotonic() > deadline:
             raise OSError("another alert to that chat is still being sent")
@@ -153,8 +163,7 @@ def turn(folder, address):
         yield route
     finally:
         if route:
-            with store(folder) as db:
-                db.execute("UPDATE routes SET sending=NULL WHERE address=? AND target=?", (address, route["target"]))
+            release(folder, address, lease)
 
 
 def reserve(db, mail, route, number):

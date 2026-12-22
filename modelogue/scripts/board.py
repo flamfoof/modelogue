@@ -121,8 +121,6 @@ def run(db, args):
     if args.action in ("inboxes", "archive", "restore", "delete"):
         return mailboxes.manage(db, args)
     mailboxes.check_available(db, args.me)
-    if args.action not in ("history", "sessions"):
-        mailboxes.check_renamed(db, args.me)
     if args.action == "rename" and not db.execute("""SELECT 1 FROM sessions WHERE address=:me
             UNION ALL SELECT 1 FROM messages WHERE recipient=:me
             UNION ALL SELECT 1 FROM group_mail WHERE member=:me LIMIT 1""", dict(me=args.me)).fetchone():
@@ -131,6 +129,9 @@ def run(db, args):
         ON CONFLICT(address) DO UPDATE SET
         last_seen_utc = excluded.last_seen_utc, offline = excluded.offline""",
         (args.me, args.action == "leave"))
+    if args.action not in ("history", "sessions"):
+        # That write locked the board, so no rename can happen between this check and the rest.
+        mailboxes.check_renamed(db, args.me)
     if args.action == "rename":
         return mailboxes.rename(db, args.me, args.new_name)
     if args.action == "leave":

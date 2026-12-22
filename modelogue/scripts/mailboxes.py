@@ -43,7 +43,7 @@ def rename(db, me, new):
         # Reading alone leaves no mail behind, and a chat often tries its new name first.
         if db.execute("""SELECT 1 FROM messages WHERE sender=:new COLLATE NOCASE OR recipient=:new
                 UNION ALL SELECT 1 FROM group_mail WHERE member=:new
-                UNION ALL SELECT 1 FROM renames WHERE :new IN (old, new) LIMIT 1""", dict(new=new)).fetchone():
+                UNION ALL SELECT 1 FROM renames WHERE old=:new OR new=:new LIMIT 1""", dict(new=new)).fetchone():
             raise ValueError(f"{new} is already in use. Choose a name without mail")
     db.execute("DELETE FROM renames WHERE old=?", (new,))
     db.execute("INSERT INTO renames VALUES (?, ?)", (me, new))
@@ -78,6 +78,8 @@ def check_available(db, address, root=None):
 def group_post(db, args, group, root=None):
     validate(group)
     group = list({name.lower(): name for name in (current(db, name) for name in group)}.values())
+    if len(group) < 2:
+        raise ValueError("Every name in this group now belongs to the same session")
     mid = db.execute("""INSERT INTO messages(sender,recipient,body,reply_to)
         VALUES (?, '', ?, ?)""", (args.me, args.body, getattr(args, "id", None))).lastrowid
     root = root or mid
@@ -152,6 +154,7 @@ def manage(db, args):
     me = args.me
     root = getattr(args, "thread", None)
     db.execute("BEGIN IMMEDIATE")
+    check_renamed(db, me)
     if args.action == "restore":
         if root:
             n = db.execute("DELETE FROM hidden_mail WHERE address=? AND root_id=?", (me, root)).rowcount

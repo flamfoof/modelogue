@@ -278,6 +278,25 @@ class AlertTest(unittest.TestCase):
         self.now += 60
         self.assertEqual(self.ask()["alert"], "sent")
 
+    def test_an_alert_lost_with_its_process_does_not_silence_the_chat(self):
+        self.both(5)
+        # Neither the delivery nor any cleanup runs when a process is killed.
+        with patch.object(alerts, "send_alert", side_effect=SystemExit), \
+                patch.object(alerts, "release", lambda *_: None), self.assertRaises(SystemExit):
+            self.ask()
+        self.now += alerts.LEASE + 1
+        self.assertEqual(self.ask()["alert"], "sent")
+
+    def test_a_late_sender_does_not_release_the_turn_of_the_next_one(self):
+        self.both(5)
+        with alerts.turn(self.folder, B):
+            self.now += alerts.LEASE + 1
+            second = alerts.turn(self.folder, B)
+            second.__enter__()
+        with alerts.store(self.folder) as db:
+            self.assertIsNotNone(alerts.find_route(db, B)["sending"])
+        second.__exit__(None, None, None)
+
     def test_a_repeated_page_can_alert_again(self):
         """A lost response must not silence later mail. The hourly limit still applies."""
         self.both(5)

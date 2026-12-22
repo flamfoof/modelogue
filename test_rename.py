@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +14,7 @@ SCRIPTS = Path(__file__).resolve().parent / "modelogue/scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import alerts
+import mailboxes
 from adapter import Adapter
 
 OLD, NEW, PEER, THIRD = "Claude | old", "Claude | new", "Codex | peer", "Codex | third"
@@ -120,6 +122,43 @@ class RenameTest(unittest.TestCase):
         self.cli(OLD, "rename", NEW)
         self.cli("Claude | other", "sessions")
         self.cli("Claude | other", "rename", OLD, code=2)
+
+    def test_a_middle_name_cannot_be_taken_in_another_letter_case(self):
+        self.cli(PEER, "send", OLD, "x")
+        self.cli(OLD, "rename", NEW)
+        self.cli(NEW, "rename", "Claude | newest")
+        self.cli("Claude | other", "sessions")
+        self.cli("Claude | other", "rename", NEW.replace("new", "NEW"), code=2)
+        self.assertEqual(self.cli(PEER, "send", OLD, "y")["to"], "Claude | newest")
+
+    def test_a_rename_waits_for_a_send_that_was_already_checked(self):
+        self.cli(OLD, "sessions")
+        check, others = mailboxes.check_renamed, []
+
+        def pause(db, me):
+            check(db, me)
+            if not others:
+                others.append(threading.Thread(target=self.cli, args=(OLD, "rename", NEW)))
+                others[0].start()
+                others[0].join(1.5)
+                self.assertTrue(others[0].is_alive(), "renamed between the check and the send")
+        with patch.object(mailboxes, "check_renamed", pause):
+            Adapter(OLD, folder=self.board).send(PEER, "in time")
+        others[0].join(10)
+        self.assertEqual(self.cli(PEER, "reply", 1, "answer")["to"], NEW)
+
+    def test_the_old_name_cannot_be_restored(self):
+        self.cli(OLD, "sessions")
+        self.cli(OLD, "rename", NEW)
+        for command in ("restore", "archive", "delete"):
+            self.assertIn("is now", self.cli(OLD, command, code=2))
+        self.assertNotIn(OLD, [row["address"] for row in self.cli(NEW, "sessions")])
+
+    def test_a_group_of_ones_own_names_is_refused(self):
+        self.cli(OLD, "sessions")
+        self.cli(OLD, "rename", NEW)
+        self.cli(NEW, "rename", "Claude | newest")
+        self.cli("Claude | newest", "send", OLD, "to myself", "--cc", NEW, code=2)
 
     def test_hidden_mail_stays_hidden(self):
         self.cli(PEER, "send", OLD, "hide me")
