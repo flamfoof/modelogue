@@ -4,12 +4,14 @@ import sqlite3
 import sys
 import threading
 import unittest
+from argparse import Namespace
 from urllib.error import HTTPError
 from urllib.request import urlopen
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "modelogue/scripts"))
 import dashboard
+import board
 
 A, B = "Claude | a", "Codex | b"
 
@@ -95,13 +97,21 @@ class DashboardTest(unittest.TestCase):
                 return json.load(response) if response.status == 200 else response.status
 
         first = get("threads")
+        self.assertEqual(get("inboxes"), [])
+        group = board.run(self.db, Namespace(action="send", me=A, to=B, cc=["Gemini | c"],
+                                             body="hello", new=False))
+        self.assertCountEqual(get("threads")["threads"][0]["members"], group["to"])
+        boxes = {box["address"]: box for box in get("inboxes")}
+        self.assertEqual(boxes["Gemini | c"]["pending"], 1)
+        self.assertEqual(boxes["Gemini | c"]["body_bytes"], 5)
         self.assertNotIn("body", first["threads"][0])
         self.assertEqual([m["id"] for m in get("messages?root=1")], [3, 4, 6])
         self.assertEqual([m["id"] for m in get("messages?root=1&before=3")], [1])
         # A write on the same connection leaves PRAGMA data_version unchanged.
         self.db.execute("UPDATE conversation_runs SET updated_utc=datetime('now','-4 minutes')")
         stale = get("threads?since=" + str(first["version"]))
-        self.assertEqual(stale["threads"][0]["report"]["stop"], "interrupted")
+        reports = {t["id"]: t["report"] for t in stale["threads"]}
+        self.assertEqual(reports[1]["stop"], "interrupted")
         self.assertEqual(get("threads?since=" + str(stale["version"])), 204)
         with self.assertRaises(HTTPError) as err:
             get("../threads")

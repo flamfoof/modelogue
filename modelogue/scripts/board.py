@@ -8,6 +8,7 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 
 from delivery import notify, wait_for_mail, wake_lock
+import mailboxes
 
 
 def address(value):
@@ -52,9 +53,21 @@ def load_tokenizer():
 
 def history(db, args, inboxes):
     query = """SELECT * FROM messages WHERE
-        (sender = :me COLLATE NOCASE OR
+        id NOT IN (SELECT message_id FROM hidden_mail WHERE address=:me) AND
+        (sender = :me COLLATE NOCASE OR id IN (SELECT message_id FROM group_mail WHERE member=:me) OR
          (recipient IN (:me, :model) AND
           (handled_by IS NULL OR handled_by = :me COLLATE NOCASE)))"""
+    group = args.thread and db.execute(
+        "SELECT 1 FROM group_mail WHERE message_id=? AND root_id=message_id", (args.thread,)).fetchone()
+    if group:
+        query = """SELECT m.* FROM group_mail g JOIN messages m ON m.id=g.message_id
+            WHERE g.member=:me AND g.root_id=:thread
+            AND m.id NOT IN (SELECT message_id FROM hidden_mail WHERE address=:me)"""
+    elif args.thread:
+        query += """ AND id IN (WITH RECURSIVE chain(mid) AS (
+            SELECT id FROM messages WHERE id=:thread AND reply_to IS NULL
+            UNION ALL SELECT m.id FROM messages m JOIN chain ON m.reply_to=chain.mid)
+            SELECT mid FROM chain)"""
     if args.peer:
         query += """ AND (
             (sender = :me COLLATE NOCASE AND
@@ -62,6 +75,12 @@ def history(db, args, inboxes):
             (sender = :peer COLLATE NOCASE AND recipient IN (:me, :model)))"""
     if args.before is not None:
         query += " AND id < :before"
+    if group and args.catch_up:
+        params = dict(vars(args), model=inboxes[1])
+        unread = db.execute(query + " AND id > :after ORDER BY id LIMIT 100", params).fetchall()
+        if 0 < len(unread) < 3:
+            unread = db.execute(query + " ORDER BY id DESC LIMIT 3", params).fetchall()[::-1]
+        return [dict(row) for row in unread]
     if args.track_peer:
         # An old shared message can enter this view when a named peer claims it.
         db.execute("""CREATE TABLE IF NOT EXISTS peer_reads (
@@ -92,6 +111,10 @@ def run(db, args):
     db.execute("""CREATE TABLE IF NOT EXISTS sessions (
         address TEXT PRIMARY KEY COLLATE NOCASE, last_seen_utc TEXT NOT NULL,
         offline INTEGER NOT NULL)""")
+    mailboxes.setup(db)
+    if args.action in ("inboxes", "archive", "restore", "delete"):
+        return mailboxes.manage(db, args)
+    mailboxes.check_available(db, args.me)
     db.execute("""INSERT INTO sessions VALUES (?, CURRENT_TIMESTAMP, ?)
         ON CONFLICT(address) DO UPDATE SET
         last_seen_utc = excluded.last_seen_utc, offline = excluded.offline""",
@@ -104,33 +127,45 @@ def run(db, args):
                 WHEN offline THEN 'offline'
                 WHEN last_seen_utc >= datetime('now', '-5 minutes') THEN 'recent'
                 ELSE 'idle' END AS status
-            FROM sessions ORDER BY last_seen_utc DESC, address""")]
+            FROM sessions WHERE address NOT IN (SELECT address FROM mailbox_state)
+            ORDER BY last_seen_utc DESC, address""")]
     inboxes = (args.me, args.me.split(" | ")[0])
     args.track_peer = args.new and args.action == "history" and "|" in (args.peer or "")
     if args.new and not args.track_peer:
+        args.view = f"|thread|{args.thread}" if args.thread else args.peer or ""
         db.execute("""CREATE TABLE IF NOT EXISTS checkpoints (
             address TEXT COLLATE NOCASE NOT NULL, action TEXT NOT NULL,
             peer TEXT COLLATE NOCASE NOT NULL, last_id INTEGER NOT NULL,
             PRIMARY KEY (address, action, peer))""")
         saved = db.execute("""SELECT last_id FROM checkpoints
             WHERE address = ? AND action = ? AND peer = ?""",
-            (args.me, args.action, args.peer or "")).fetchone()
+            (args.me, args.action, args.view)).fetchone()
         args.after = saved[0] if saved else 0
     if args.action == "history":
         return history(db, args, inboxes)
     if args.action == "wake":
         return [dict(row) for row in db.execute("""
             SELECT * FROM messages WHERE recipient = ? AND sender = ? COLLATE NOCASE
-            AND handled_by IS NULL AND id > ? ORDER BY id LIMIT 1""",
-            (args.me, args.peer, args.after))]
+            AND handled_by IS NULL AND id > ?
+            AND id NOT IN (SELECT message_id FROM hidden_mail WHERE address=?) ORDER BY id LIMIT 1""",
+            (args.me, args.peer, args.after, args.me))]
     if args.action == "inbox":
-        return [dict(row) for row in db.execute("""
-            SELECT * FROM messages WHERE recipient IN (?, ?) AND handled_by IS NULL
-            AND id > ? ORDER BY id LIMIT ?""", (*inboxes, args.after or 0, args.limit))]
+        return mailboxes.pending(db, args.me, args.after or 0, args.limit)
 
     if args.action != "ack" and not args.body.strip():
         raise ValueError("Empty message")
+    if args.action == "send" and getattr(args, "cc", None):
+        return mailboxes.group_post(db, args, [args.me, args.to, *args.cc])
     if args.action in ("reply", "ack"):
+        if db.execute("SELECT 1 FROM hidden_mail WHERE address=? AND message_id=?", (args.me,args.id)).fetchone():
+            raise ValueError("Restore this thread before handling it")
+        group = db.execute("SELECT root_id FROM group_mail WHERE member=? AND message_id=?",
+                           (args.me, args.id)).fetchone()
+        if group:
+            db.execute("UPDATE group_mail SET handled=1 WHERE member=? AND message_id=?", (args.me, args.id))
+            if args.action == "ack":
+                return {"id": args.id, "handled_by": args.me}
+            return mailboxes.group_post(db, args, mailboxes.members(db, args.id), group[0])
         # Claim and reply in one transaction so two sessions cannot both win.
         changed = db.execute("""
             UPDATE messages SET handled_by = ?
@@ -150,12 +185,14 @@ def run(db, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.set_defaults(tokens=False, max_tokens=None, compact=False, new=False, peer=None, wait=None)
+    parser.set_defaults(tokens=False, max_tokens=None, compact=False, new=False, peer=None, wait=None, thread=None)
     parser.add_argument("--me", required=True, type=address)
     actions = parser.add_subparsers(dest="action", required=True)
     inbox = actions.add_parser("inbox")
     chat = actions.add_parser("converse", help="Run a bounded Claude and Codex discussion")
     chat.add_argument("--with", dest="peer", required=True, type=address)
+    chat.add_argument("--cc", action="append", type=address, default=[], help="Additional named speaker")
+    chat.add_argument("--agent-budget", type=int, help="Maximum posted reply tokens per speaker")
     chat.add_argument("--turns", required=True, type=int, help="Maximum total model calls")
     chat.add_argument("--budget", required=True, type=int, help="Total o200k_base message tokens including task")
     chat.add_argument("--usage-limit", type=int, help="Stop between turns at this reported provider usage")
@@ -168,19 +205,29 @@ def main():
         command.add_argument("--wait", type=int, required=command is wake,
                              help="Wait up to 1-86400 seconds for matching mail")
     actions.add_parser("sessions", help="List known callers and last activity")
+    actions.add_parser("inboxes", help="List all inboxes including archived and deleted ones")
+    actions.add_parser("archive", help="Hide my address from session discovery")
+    restore = actions.add_parser("restore", help="Restore my inbox or a hidden thread")
+    delete = actions.add_parser("delete", help="Preview recoverable removal from my view")
+    delete.add_argument("--confirm", help="Confirmation code from the preview")
+    for command in (restore, delete):
+        command.add_argument("--thread", type=message_id)
     actions.add_parser("leave", help="Mark this address offline until its next command")
     past = actions.add_parser("history", help="Read recent sent and received messages")
-    past.add_argument("--with", dest="peer", type=address, help="Exact peer address")
+    scope = past.add_mutually_exclusive_group()
+    scope.add_argument("--with", dest="peer", type=address, help="Exact peer address")
+    scope.add_argument("--thread", type=message_id, help="Conversation root ID")
     for command in (past, inbox):
         page = command.add_mutually_exclusive_group()
         page.add_argument("--new", action="store_true", help="Continue from this view's saved checkpoint")
         page.add_argument("--after", type=cursor_id, help="Read forward after ID without saving progress")
         if command is past:
             page.add_argument("--before", type=message_id, help="Only IDs below this message ID")
-        command.add_argument("--limit", type=int, default=3, help="Page size (1-100, default 3)")
+        command.add_argument("--limit", type=int, help="Page size (1-100, default 3 except thread catch-up)")
         command.add_argument("--compact", action="store_true", help="JSON rows with one header, no timestamps")
     send = actions.add_parser("send")
     send.add_argument("to", type=address)
+    send.add_argument("--cc", action="append", type=address, help="Additional named group participant")
     send.add_argument("body")
     actions.add_parser("ack").add_argument("id", type=message_id)
     reply = actions.add_parser("reply")
@@ -191,10 +238,20 @@ def main():
     for command in (send, reply, inbox, past):
         command.add_argument("--tokens", action="store_true", help="Report o200k_base body or page tokens on stderr")
     args = parser.parse_args()
+    if args.action in ("history", "inbox"):
+        args.catch_up = args.new and args.thread is not None and args.limit is None
+        if args.limit is None:
+            args.limit = 3
     if args.action == "converse":
-        agents = {name.split(" | ")[0].lower() for name in (args.me, args.peer) if "|" in name}
-        if agents != {"claude", "codex"}:
-            parser.error("converse requires named Claude and Codex addresses")
+        group = [args.me, args.peer, *args.cc]
+        try:
+            mailboxes.validate(group)
+        except ValueError as error:
+            parser.error(str(error))
+        if {name.split(" | ")[0].lower() for name in group} != {"claude", "codex"}:
+            parser.error("converse requires named Claude and Codex sessions only")
+        if args.agent_budget is not None and args.agent_budget < 1:
+            parser.error("--agent-budget must be positive")
         if not args.task.strip() or args.turns < 1 or args.budget < 1 or (
                 args.usage_limit is not None and args.usage_limit < 1):
             parser.error("Provide a nonempty task and positive conversation limits")
@@ -241,7 +298,9 @@ def main():
                 with db:
                     result = run(db, args)
             if args.action in ("send", "reply"):
-                notify(db, args.to)
+                for who in result["to"] if "thread" in result else [args.to]:
+                    if who != args.me or "thread" not in result:
+                        notify(db, who)
             output = render(result, args.compact)
             if args.action in ("history", "inbox") and args.tokens:
                 size = len(tokenizer.encode_ordinary(output))
@@ -265,7 +324,7 @@ def main():
                     db.execute("""INSERT INTO checkpoints VALUES (?, ?, ?, ?)
                         ON CONFLICT(address, action, peer) DO UPDATE SET
                         last_id = max(last_id, excluded.last_id)""",
-                        (args.me, args.action, args.peer or "", result[-1]["id"]))
+                        (args.me, args.action, args.view, result[-1]["id"]))
     except (ValueError, OSError, sqlite3.Error) as error:
         parser.error(str(error))
 

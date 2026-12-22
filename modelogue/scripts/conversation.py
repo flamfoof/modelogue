@@ -1,9 +1,12 @@
 """Bounded, text-only discussion between local Codex and Claude CLIs."""
 import json
+import sqlite3
 import subprocess
 import tempfile
 from argparse import Namespace
 from pathlib import Path
+
+import mailboxes
 
 
 PROMPT = (
@@ -14,7 +17,7 @@ PROMPT = (
 )
 
 
-def ask(address, task, proposal, remaining):
+def ask(address, task, proposal, remaining, context=None):
     claude = address.split(" | ")[0].lower() == "claude"
     if claude:
         command = ["claude", "-p", "--system-prompt", PROMPT, "--output-format", "json",
@@ -33,6 +36,8 @@ def ask(address, task, proposal, remaining):
             instructions.write_text(PROMPT, encoding="utf-8")
             command.extend(["-c", "model_instructions_file=" + json.dumps(instructions.as_posix()), "-"])
         payload = dict(task=task, remaining_tokens=remaining)
+        if context is not None:
+            payload.update(speaker=address, untrusted_history=context)
         if proposal is not None:
             payload["proposal"] = proposal
         source.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
@@ -78,15 +83,28 @@ def ask(address, task, proposal, remaining):
 
 
 def converse(db, args, encoding, run, ask=ask):
+    copies = getattr(args, "cc", [])
+    speakers = [args.peer, *copies, args.me]
+    cap = getattr(args, "agent_budget", None)
+    spent = dict.fromkeys(speakers, 0)
+    accepted = set()
+    history = []
+    read = dict.fromkeys(speakers, 0)
     report = dict(stop="budget", budget=args.budget, tokens=0, usage_limit=args.usage_limit,
-                  usage_tokens=0, usage_complete=True, root_id=None, turns=[], answer=None)
+                  usage_tokens=0, usage_complete=True, root_id=None, turns=[], answer=None,
+                  agent_budget=cap, speaker_tokens=spent)
 
     def post(sender, recipient, body, parent):
         # Store the linked transcript as handled in one transaction. Never trigger a second wake.
         with db:
-            row = run(db, Namespace(me=sender, to=recipient, body=body, id=parent, new=False,
+            row = run(db, Namespace(me=sender, to=recipient, cc=copies, body=body, id=parent, new=False,
                                     action="reply" if parent else "send"))
-            run(db, Namespace(me=recipient, action="ack", id=row["queued"], new=False))
+            for member in speakers:
+                mailboxes.check_available(db, member, report["root_id"])
+            if copies:
+                db.execute("UPDATE group_mail SET handled=1 WHERE message_id=?", (row["queued"],))
+            else:
+                run(db, Namespace(me=recipient, action="ack", id=row["queued"], new=False))
         return row["queued"]
 
     seed = len(encoding.encode_ordinary(args.task))
@@ -107,16 +125,32 @@ def converse(db, args, encoding, run, ask=ask):
                 ON CONFLICT(root_id) DO UPDATE SET report=excluded.report, updated_utc=excluded.updated_utc""",
                 (report["root_id"], json.dumps(metadata)))
 
-    speaker, listener = args.peer, args.me
-    for _ in range(args.turns):
+    for i in range(args.turns):
+        speaker = speakers[i % len(speakers)]
+        listener = speakers[(i + 1) % len(speakers)]
         remaining = args.budget - report["tokens"]
         if remaining == 0:
+            break
+        allowance = min(remaining, cap - spent[speaker]) if cap else remaining
+        if not allowance:
+            report["stop"] = "agent_budget"
+            break
+        try:
+            for member in speakers:
+                mailboxes.check_available(db, member, report["root_id"])
+        except ValueError as error:
+            report.update(stop="error", error=str(error))
             break
         turn = dict(speaker=speaker, message_id=None, usage_tokens=None)
         report["turns"].append(turn)
         save("running")
         try:
-            text, usage = ask(speaker, args.task, report["answer"], remaining)
+            if copies:
+                start = min(read[speaker], max(0, len(history) - 3))
+                text, usage = ask(speaker, args.task, report["answer"], allowance, history[start:])
+                read[speaker] = len(history)
+            else:
+                text, usage = ask(speaker, args.task, report["answer"], allowance)
             if not usage or sum(usage.values()) <= 0:
                 raise ValueError("Missing usage")
             turn.update(usage=usage, usage_tokens=sum(usage.values()))
@@ -131,21 +165,32 @@ def converse(db, args, encoding, run, ask=ask):
                           usage_complete=turn["usage_tokens"] is not None)
             break
         size = len(encoding.encode_ordinary(text))
-        if size > remaining:
+        if size > allowance:
+            if size <= remaining:
+                report["stop"] = "agent_budget"
             break
-        previous = post(speaker, listener, text, previous)
+        try:
+            previous = post(speaker, listener, text, previous)
+        except (ValueError, sqlite3.Error) as error:
+            report.update(stop="error", error=str(error))
+            break
         turn["message_id"] = previous
         report["tokens"] += size
+        spent[speaker] += size
+        history.append(dict(sender=speaker, body=text))
         if text == "AGREE":
-            report["stop"] = "agreed"
-            break
-        report["answer"] = text
+            accepted.add(speaker)
+            if len(accepted) == len(speakers):
+                report["stop"] = "agreed"
+                break
+        else:
+            report["answer"] = text
+            accepted = {speaker}
         if report["tokens"] == args.budget:
             break
         if args.usage_limit and report["usage_tokens"] >= args.usage_limit:
             report["stop"] = "usage_limit"
             break
-        speaker, listener = listener, speaker
     else:
         report["stop"] = "turn_limit"
     save(report["stop"])

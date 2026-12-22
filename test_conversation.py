@@ -1,4 +1,4 @@
-"""Bounded two-agent conversation tests. No model CLIs are called."""
+"""Bounded conversation tests. No model CLIs are called."""
 import json
 import sqlite3
 import subprocess
@@ -28,7 +28,7 @@ class ConversationTest(unittest.TestCase):
         encoding = SimpleNamespace(encode_ordinary=list)  # One token per character.
         replies, calls = iter(answers), []
 
-        def ask(address, task, proposal, remaining):
+        def ask(address, task, proposal, remaining, history=None):
             calls.append((address, task, proposal, remaining))
             answer = next(replies, None)
             if answer is None:
@@ -62,6 +62,34 @@ class ConversationTest(unittest.TestCase):
         self.assertEqual(saved["stop"], "agreed")
         self.assertEqual(saved["turns"], report["turns"])
         self.assertNotIn("answer", saved)
+
+    def test_group_revision_resets_votes(self):
+        third = "Gemini | simulated"
+        report, calls, rows = self.converse("one", "AGREE", "two", "AGREE", "AGREE",
+                                            cc=[third], turns=8)
+        self.assertEqual([c[0] for c in calls], [PEER, third, ME, PEER, third])
+        self.check(report, "agreed", 25, 50, "two")
+        self.assertEqual(report["speaker_tokens"], {PEER: 8, third: 10, ME: 3})
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM group_mail WHERE handled=0").fetchone()[0], 0)
+
+    def test_speaker_budget(self):
+        report, calls, rows = self.converse("abc", "def", "gh", "xy", cc=["Codex | qa"], agent_budget=4)
+        self.assertEqual(calls[-1][-1], 1)
+        self.check(report, "agent_budget", 12, 40, "gh")
+        self.assertEqual(len(rows), 4)
+
+    def test_deletion_during_call_preserves_usage(self):
+        args = SimpleNamespace(me=ME, peer=PEER, task=TASK, turns=4, budget=100, usage_limit=None)
+        def ask(*_):
+            with self.db:
+                self.db.execute("INSERT INTO mailbox_state VALUES (?, 'deleted')", (ME,))
+            return "new", {"input": 3}
+        report = conversation.converse(self.db, args, SimpleNamespace(encode_ordinary=list), board.run, ask)
+        self.check(report, "error", len(TASK), 3, None)
+        saved = json.loads(self.db.execute("SELECT report FROM conversation_runs").fetchone()[0])
+        self.assertEqual(saved["stop"], "error")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM messages").fetchone()[0], 1)
 
     def test_first_agree_is_not_agreement(self):
         report, calls, _ = self.converse("AGREE", turns=1)

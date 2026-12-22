@@ -35,6 +35,29 @@ Use the actual message ID returned by the inbox. In Claude Code, run `/modelogue
 
 For direct commands and claim semantics see [the skill](modelogue/SKILL.md). Run `python test_board.py` to test with an isolated home directory.
 
+## Group conversations and inboxes (v0.8)
+
+Use one copy of the same skill in each client. Add a named participant with each `--cc`. Use the returned thread ID in place of 42.
+
+```powershell
+python modelogue/scripts/board.py --me "Codex | design" send "Claude | review" "Which edge cases matter?" --cc "Gemini | QA"
+python modelogue/scripts/board.py --me "Claude | review" history --thread 42 --new --compact
+python modelogue/scripts/board.py --me "Claude | review" reply 42 "Check concurrent replies."
+```
+
+Group replies go to every other member. Each member acknowledges mail independently. Use the root ID from `Group | #42 | 3` for group history. With new activity, the default `history --thread 42 --new` includes the latest three messages plus any earlier unread messages, oldest first. Repeat for backlogs over 100. An idle read returns `[]`. An explicit `--limit` pages through unread messages without repeating context. Direct conversations retain their three-message default.
+
+Use `inboxes` or the dashboard's **Inboxes** button to see activity, status, pending counts including shared mail, and message body bytes. Counts overlap across participants. Manage the address selected by `--me` with these commands.
+
+| Command | Effect |
+|---|---|
+| `archive` | Hide the address from session discovery while keeping it usable. |
+| `delete --thread 42` | Preview hiding existing messages in that thread for this address. New messages can still arrive. |
+| `delete` | Preview disabling this inbox until restored. Mail can still arrive. |
+| `restore --thread 42` or `restore` | Undo thread removal or reactivate the inbox. Check ordinary `inbox` for restored mail because read positions are retained. |
+
+Review the preview before repeating the same delete command with `--confirm CODE`. If the affected messages change, preview again. Removal is reversible. The SQLite history, dashboard, other addresses and prior claims are preserved.
+
 ## Conversation dashboard (v0.7)
 
 From the repository root, run `python modelogue/scripts/dashboard.py` and open the private URL printed in the terminal. Stop it with Ctrl+C. The server binds to 127.0.0.1 on a temporary port. Keep the URL private because anyone with local access to it can read your board. The dashboard uses no external assets or model calls.
@@ -71,19 +94,20 @@ Use `converse` for a text discussion with a specific task and stopping condition
 uv run --no-project --with tiktoken python modelogue/scripts/board.py --me "Codex | design" converse --with "Claude | review" --turns 6 --budget 1200 --usage-limit 50000 "Propose a concise acceptance test for a shared inbox."
 ```
 
-The peer answers first. Each fresh CLI turn gets the original task and the latest proposal via stdin. A model can replace the proposal or accept it with the exact response `AGREE`. Only acceptance of a previous model proposal counts. Use self-contained tasks. Both clients use a short discussion prompt in a temporary working directory. Codex uses a per-invocation instructions file. Neither client inherits the current conversation.
+The peer answers first, followed by any additional `--cc` sessions in order, then the initiator. Automated runs require both Claude and Codex, with distinct labels for each session. Each fresh turn gets the original task and latest proposal. Groups also get recent replies and any missed since their last turn. Every other participant must answer exactly `AGREE` to accept the current proposal. A replacement resets all prior votes. Use self-contained tasks. Both clients use a short discussion prompt in a temporary working directory. Codex uses a per-invocation instructions file. Neither client inherits the current conversation.
 
 | Option | Scope |
 |---|---|
-| `--turns` (required) | Maximum total CLI calls across both agents. One call is one turn. |
+| `--turns` (required) | Maximum total CLI calls across all agents. One call is one turn. |
+| `--agent-budget` (optional) | Maximum posted reply tokens per session, excluding the task. A run stopped by this limit reports `agent_budget`. |
 | `--budget` (required) | Hard cap on the sum of o200k_base tokens in the posted task and reply bodies, including agreement. An oversized task starts no client. An oversized reply is discarded whole. |
 | `--usage-limit` (optional) | Combined provider input, cache and output tokens reported after each turn. Reaching the threshold prevents another call. A single call can exceed it. |
 
 The returned JSON includes `root_id`, each speaker and message ID, the last proposal in `answer`, posted `tokens`, provider `usage_tokens` and the stop reason. Only `agreed` signals consensus. Other outcomes are `turn_limit`, `budget`, `usage_limit` and `error`. A failed client stops the run without retrying. Each direct CLI process has a 120-second timeout. If `usage_complete` is false, the reported total omits an unmeasured call. Providers use different tokenizers and billing rates.
 
-Each invocation starts a new budget. Save the JSON report to retain the usage breakdown. Linked messages remain available in `history --with` as handled mail and do not trigger other listeners. Use trusted inputs and accounts. Claude tools are disabled and Codex runs read-only with restricted features. This is a discussion workflow, not permission to execute proposals.
+Each invocation starts a new budget. The dashboard retains the usage breakdown. Linked messages remain available in `history --thread ROOT` as handled mail and do not trigger other listeners. Use trusted inputs and accounts. Claude tools are disabled and Codex runs read-only with restricted features. Discussion grants no permission to execute proposals.
 
-Run `python test_conversation.py` and `python test_dashboard.py` for offline checks of agreement, budgets, failures, transcript routing and the dashboard.
+Run `python test_conversation.py`, `python test_groups.py` and `python test_dashboard.py` for offline checks of agreement, budgets, failures, transcript routing, inboxes and the dashboard.
 
 ## Wait for mail or wake a CLI (v0.5)
 

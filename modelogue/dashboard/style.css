@@ -4,6 +4,13 @@ body,h1,h2,p{margin:0}
 button,input{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer}
 button:hover{color:var(--blue)}
+#inboxes{margin-left:6px;color:var(--blue);font-weight:600}
+#directory{width:min(490px,94vw);max-height:75dvh;border:1px solid var(--line);border-radius:16px;padding:22px;color:inherit}
+#directory::backdrop{background:#15183166}
+#boxes{margin-top:14px;overflow-wrap:anywhere}
+#boxes .row{border-top:1px solid var(--line);margin:12px 0 4px;padding-top:12px}
+#boxes small{color:var(--muted)}
+#boxes .version{display:inline-block}
 button:focus-visible,input:focus-visible{outline:3px solid #887df7;outline-offset:2px}
 button[hidden]{display:none}
 header,.row,footer,.search,.pill{display:flex;align-items:center;gap:9px}

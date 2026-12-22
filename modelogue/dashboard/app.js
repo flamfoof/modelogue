@@ -3,9 +3,10 @@ const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString("en-US");
 const agent = name => name.split(" | ")[0];
 const session = name => name.split(" | ")[1] || "Shared";
-const title = t => agent(t.sender) + " ↔ " + agent(t.recipient);
+const participants = t => t.members || [t.sender, t.recipient];
+const title = t => participants(t).map(agent).join(t.members ? " · " : " ↔ ");
 const labels = {agreed:"Agreed", running:"Running", budget:"Message limit", turn_limit:"Turn limit",
-  usage_limit:"Usage limit", interrupted:"Interrupted", error:"Error", manual:"Messages"};
+  agent_budget:"Agent limit", usage_limit:"Usage limit", interrupted:"Interrupted", error:"Error", manual:"Messages"};
 let all = [], current, page = [], filter = "all", version = "", busy = false, request = 0;
 
 function el(tag, cls, text) {
@@ -27,19 +28,19 @@ function list() {
   const query = $("search").value.toLowerCase().trim();
   const visible = all.filter(t => (filter === "all" || filter === "runs" && t.report ||
     filter === "active" && t.report?.stop === "running") &&
-    (t.sender+" "+t.recipient+" #"+t.id).toLowerCase().includes(query));
+    (participants(t).join(" ")+" #"+t.id).toLowerCase().includes(query));
   $("total").textContent = visible.length;
   $("list").replaceChildren();
   if (!visible.length) $("list").append(el("p","empty","No matching conversations"));
   for (const t of visible) {
     const b = el("button","thread");
     b.setAttribute("aria-current", t.id === current?.id);
-    b.title = t.sender + " ↔ " + t.recipient;
+    b.title = participants(t).join(" / ");
     const line = row(el("strong","",title(t)));
     const detail = row(el("span","","#"+t.id+" · "+t.count+" msg"));
     detail.classList.add("meta");
     if (t.report) detail.append(badge(t));
-    b.append(line,el("small","",session(t.sender)+" / "+session(t.recipient)),detail);
+    b.append(line,el("small","",participants(t).map(session).join(" / ")),detail);
     b.onclick = () => selectThread(t);
     $("list").append(b);
   }
@@ -61,7 +62,7 @@ function stats(report) {
   if (!report) {
     usage.append(el("p","note","No usage report for this thread. New autonomous conversations record usage per turn."));
     const info = el("div","card");
-    info.append(el("h2","","Participants"),el("p","note",current.sender),el("p","note",current.recipient));
+    info.append(el("h2","","Participants"),...participants(current).map(name => el("p","note",name)));
     $("stats").append(info);
     return;
   }
@@ -90,13 +91,16 @@ function stats(report) {
   limits.append(el("h2","","Run limits"),metric("Turns",report.turns.length,report.turn_limit),
     metric("Message tokens",report.tokens,report.budget));
   if (report.usage_limit) limits.append(metric("Provider tokens",total,report.usage_limit));
+  if (report.agent_budget) {
+    for (const [name,n] of Object.entries(report.speaker_tokens)) limits.append(metric(name,n,report.agent_budget));
+  }
   limits.append(el("p","note",fmt(report.budget-report.tokens)+" message tokens remaining"));
   $("stats").append(limits);
 }
 function draw() {
   const t = current;
   $("heading").replaceChildren(row(el("span","eyebrow","Conversation #"+t.id),badge(t)),
-    el("h1","",title(t)),el("p","sub",t.sender+"  /  "+t.recipient));
+    el("h1","",title(t)),el("p","sub",participants(t).join("  /  ")));
   $("messages").replaceChildren();
   for (const msg of page) {
     const article = el("article"), body = el("div");
@@ -108,7 +112,7 @@ function draw() {
     const meta = ["#"+msg.id];
     if (msg.reply_to) meta.push("Reply to #"+msg.reply_to);
     if (turn?.usage_tokens != null) meta.push(fmt(turn.usage_tokens)+" tokens");
-    if (!msg.handled_by) meta.push("Pending");
+    if (!t.members && !msg.handled_by) meta.push("Pending");
     body.append(row(el("b","",who),el("small","",session(msg.sender)),time),
       el("p","",msg.body),el("div","meta",meta.join("  ·  ")));
     article.append(el("div","avatar "+(type==="codex" || type==="claude" ? type : ""),who.slice(0,2).toUpperCase()),body);
@@ -165,6 +169,21 @@ async function refresh(force=false) {
   } catch { online(false); }
   finally { busy = false; }
 }
+$("inboxes").onclick = async () => {
+  const boxes = $("boxes");
+  boxes.textContent = "Loading…";
+  $("directory").showModal();
+  try {
+    const items = await get("inboxes");
+    boxes.textContent = items.length ? "" : "No inboxes yet. Run a v0.8 board command first.";
+    for (const box of items) {
+      const line = row(el("strong","",box.address),el("span","version",box.state));
+      line.classList.add("spread");
+      boxes.append(line,el("small","",fmt(box.pending)+" pending · "+fmt(box.body_bytes)+
+        " body bytes · "+(box.last_message_utc ? box.last_message_utc+" UTC" : "No messages")));
+    }
+  } catch { boxes.textContent = "Inboxes unavailable. Check the dashboard server version."; }
+};
 $("search").oninput = list;
 $("filters").onclick = e => {
   if (!e.target.dataset.filter) return;

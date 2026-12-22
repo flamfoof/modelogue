@@ -8,6 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import mailboxes
+
 
 def threads(db):
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -30,7 +32,15 @@ def threads(db):
         )
         SELECT root AS id, max(c.id) AS last_id, count(*) AS count, m.sender, m.recipient
         FROM chain c JOIN messages m ON m.id=c.root GROUP BY root ORDER BY last_id DESC""")
-    return [dict(row, report=reports.get(row["id"])) for row in rows]
+    items = [dict(row, report=reports.get(row["id"])) for row in rows]
+    if "group_mail" in tables:
+        groups = {}
+        for root, member in db.execute("SELECT root_id, member FROM group_mail WHERE root_id=message_id"):
+            groups.setdefault(root, []).append(member)
+        for item in items:
+            if item["id"] in groups:
+                item["members"] = groups[item["id"]]
+    return items
 
 
 def messages(db, root, before=None, limit=100):
@@ -67,12 +77,15 @@ def dashboard(db):
             if route in assets:
                 name, mime = assets[route]
                 data = (site / name).read_bytes()
-            elif route in ("threads", "messages"):
+            elif route in ("threads", "messages", "inboxes"):
                 params = parse_qs(url.query)
                 try:
                     with lock:
                         version = db.execute("PRAGMA data_version").fetchone()[0]
-                        if route == "threads":
+                        if route == "inboxes":
+                            ready = db.execute("SELECT 1 FROM sqlite_master WHERE name='hidden_mail'").fetchone()
+                            payload = mailboxes.directory(db) if ready else []
+                        elif route == "threads":
                             # Running status also expires by time, without a SQLite write.
                             if params.get("since") == [str(version)]:
                                 self.send_response(204)
