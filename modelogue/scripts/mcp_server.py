@@ -169,9 +169,9 @@ def main():
         if not args.board:
             place, _ = scopes.prepare(locate(args.folder))
             check = watch(args.folder, place)
-        server = build(Adapter(args.me, folder=place.folder if place else args.board, allowance=allowance,
-                               settings=scopes.home() if place else None),
-                       instructions(args.me, place, scopes.saved() if place else None), check,
+        adapter = Adapter(args.me, folder=place.folder if place else args.board, allowance=allowance,
+                          settings=scopes.home() if place else None)
+        server = build(adapter, instructions(adapter.me, place, scopes.saved() if place else None), check,
                        place.name if place and place.scope != "global" else None)
     except ValueError as error:
         parser.error(str(error))

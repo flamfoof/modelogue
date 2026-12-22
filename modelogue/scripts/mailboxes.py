@@ -29,8 +29,7 @@ def current(db, name):
 
 def check_renamed(db, me):
     if (now := current(db, me)) != me:
-        raise ValueError(f"{me} is now {now}. Use that name. If an MCP entry still has the old one, run guided setup "
-                         "again with the new session name")
+        raise ValueError(f"{me} is now {now}. Use that name")
 
 
 def rename(db, me, new):

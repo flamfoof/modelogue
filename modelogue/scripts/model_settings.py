@@ -170,6 +170,13 @@ def save(path, profiles):
         candidate.unlink(missing_ok=True)
 
 
+def copy(path, old, new):
+    """Give a renamed session its earlier settings. The old name keeps them for other inboxes."""
+    profiles = load(path)
+    if old.lower() in profiles and new.lower() not in profiles:
+        save(path, dict(profiles, **{new.lower(): profiles[old.lower()]}))
+
+
 def initialize(path, address, selection, effort):
     if selection == "default":
         raise ValueError("Choose a visible model ID from models --list")

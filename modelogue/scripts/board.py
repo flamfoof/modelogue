@@ -455,6 +455,9 @@ def main():
         guard = wake_lock(folder, args.me, args.peer) if args.action == "wake" else nullcontext()
         with guard, open_board(folder) as db:
             result = perform(db, args)
+            if args.action == "rename":
+                import model_settings
+                model_settings.copy(scopes.home() / "models.json", args.me, args.new_name)
             if place.scope != "global" and args.action in ("send", "reply"):
                 result["inbox"] = place.name
             if place.scope == "directory" and args.action == "inbox" and not result:

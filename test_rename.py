@@ -15,6 +15,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import alerts
 import mailboxes
+import mcp_server
 from adapter import Adapter
 
 OLD, NEW, PEER, THIRD = "Claude | old", "Claude | new", "Codex | peer", "Codex | third"
@@ -75,9 +76,37 @@ class RenameTest(unittest.TestCase):
         self.cli(OLD, "rename", NEW)
         for command in (["inbox"], ["send", PEER, "x"], ["ack", 1], ["alerts", "on"], ["inbox", "--wait", 1]):
             self.assertIn(f"now {NEW}", self.cli(OLD, *command, code=2))
-        with self.assertRaisesRegex(ValueError, f"now {NEW}".replace("|", r"\|")):
-            Adapter(OLD, folder=self.board).inbox()
         self.assertNotIn(OLD, [row["address"] for row in self.cli(NEW, "sessions")])
+
+    def test_an_mcp_server_with_the_old_name_follows(self):
+        """Its name is fixed in the client's settings, which may serve other projects too."""
+        server = Adapter(OLD, folder=self.board)
+        self.cli(PEER, "send", OLD, "before")
+        self.assertEqual(server.inbox(new=True)["messages"][0]["body"], "before")
+        self.cli(OLD, "rename", NEW)
+        self.cli(PEER, "send", NEW, "after")
+        for chat in (server, Adapter(OLD, folder=self.board)):
+            self.assertEqual([row["body"] for row in chat.inbox()["messages"]], ["before", "after"])
+        self.assertEqual(server.send(PEER, "question")["from"], NEW)
+        self.assertEqual(server.reply(1, "answer")["from"], NEW)
+        self.assertEqual(server.models()["address"], NEW)
+        self.cli(NEW, "rename", OLD)
+        self.assertEqual(server.send(PEER, "again")["from"], OLD)
+
+    def test_a_new_mcp_server_introduces_itself_with_the_current_name(self):
+        self.cli(OLD, "sessions")
+        self.cli(OLD, "rename", NEW)
+        self.assertIn(f"You are {NEW}", mcp_server.instructions(Adapter(OLD, folder=self.board).me, None, None))
+
+    def test_model_settings_follow(self):
+        self.cli(OLD, "models", "--profile", "performance")
+        self.cli(OLD, "sessions")
+        self.cli(OLD, "rename", NEW)
+        self.assertEqual(self.cli(NEW, "models")["effort"], "high")
+        # A choice already made for the new name wins.
+        self.cli(NEW, "models", "--profile", "economy")
+        self.cli(NEW, "rename", OLD)
+        self.assertEqual(self.cli(OLD, "models")["effort"], "high")
 
     def test_renaming_back_undoes_it(self):
         self.cli(PEER, "send", OLD, "before")

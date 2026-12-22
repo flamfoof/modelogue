@@ -38,13 +38,22 @@ class Adapter:
 
         allowance is the operator's total for all discussions, or None to disable them.
         """
-        self.me = checked(board.address, me)
+        self.fixed = checked(board.address, me)
         self.folder = folder or Path.home() / ".modelogue"
         self.settings = settings or self.folder
         self.allowance = allowance and {name: allowance[name] for name in LIMITS}
         self.lock = threading.Lock()
         self.discussing = threading.Lock()
         self.pages = {}
+
+    @property
+    def me(self):
+        """The current name. A client's settings keep the old one after a rename, also for its other inboxes."""
+        if not (self.folder / "board.sqlite3").exists():
+            return self.fixed
+        with board.open_board(self.folder) as db:
+            board.mailboxes.setup(db)
+            return board.mailboxes.current(db, self.fixed)
 
     def perform(self, action, **options):
         args = Namespace(**{**dict(me=self.me, action=action, new=False, wait=None), **options})
@@ -92,8 +101,8 @@ class Adapter:
         result = {"messages": rows}
         if rows:
             with board.open_board(self.folder) as db:
-                board.alerts.seen(db, self.me, [row["id"] for row in rows])
-                more = action == "inbox" and board.mailboxes.waiting(db, self.me, rows[-1]["id"])
+                board.alerts.seen(db, args.me, [row["id"] for row in rows])
+                more = action == "inbox" and board.mailboxes.waiting(db, args.me, rows[-1]["id"])
             if more:
                 result["waiting"] = more
         if new and rows:
@@ -116,7 +125,8 @@ class Adapter:
 
     def models(self, available=False):
         path = self.settings / "models.json"
-        return dict(address=self.me, file=str(path), **model_settings.describe(path, self.me, available))
+        me = self.me
+        return dict(address=me, file=str(path), **model_settings.describe(path, me, available))
 
     def discuss(self, peer, task, turns, budget, usage_limit, copies=(), agent_budget=None,
                 ask=conversation.ask):
