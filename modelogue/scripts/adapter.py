@@ -33,10 +33,14 @@ def identifier(value, parse=board.message_id):
 
 
 class Adapter:
-    def __init__(self, me, folder=None, allowance=None):
-        """allowance is the operator's total for all discussions, or None to disable them."""
+    def __init__(self, me, folder=None, allowance=None, settings=None):
+        """folder holds the mail, and settings the model choices if they are kept elsewhere.
+
+        allowance is the operator's total for all discussions, or None to disable them.
+        """
         self.me = checked(board.address, me)
         self.folder = folder or Path.home() / ".modelogue"
+        self.settings = settings or self.folder
         self.allowance = allowance and {name: allowance[name] for name in LIMITS}
         self.lock = threading.Lock()
         self.discussing = threading.Lock()
@@ -110,7 +114,7 @@ class Adapter:
             del self.pages[receipt]
 
     def models(self, available=False):
-        path = self.folder / "models.json"
+        path = self.settings / "models.json"
         return dict(address=self.me, file=str(path), **model_settings.describe(path, self.me, available))
 
     def discuss(self, peer, task, turns, budget, usage_limit, copies=(), agent_budget=None,
@@ -132,7 +136,7 @@ class Adapter:
     def run_discussion(self, args, request, ask):
         if any(request[name] > self.allowance[name] for name in LIMITS):
             raise ValueError(f"Request exceeds the operator's remaining limits: {self.allowance}")
-        args.profiles = model_settings.load(self.folder / "models.json")
+        args.profiles = model_settings.load(self.settings / "models.json")
         encoding = board.load_tokenizer()
         report, launched = None, False
 

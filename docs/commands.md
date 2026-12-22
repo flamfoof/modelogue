@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md)
 
-Run commands from the Modelogue folder. Results are printed as JSON.
+Run commands from the Modelogue folder. In `project` or `directory` [scope](setup.md#choose-who-shares-an-inbox), run them from your project with the full path to the script, or add `--folder`. Results are printed as JSON.
 
 | Field | Meaning |
 |---|---|
@@ -18,7 +18,12 @@ Run commands from the Modelogue folder. Results are printed as JSON.
 python modelogue/scripts/board.py --me "Client | session" COMMAND
 ```
 
-`--me` is your address and is always required.
+`--me` is your address and is always required. These options also go before the command.
+
+| Option | Effect |
+|---|---|
+| `--scope NAME` | Use the `global`, `project` or `directory` inbox for this command only |
+| `--folder FOLDER` | Find the inbox for this folder. The default is the current folder. |
 
 ### inbox
 
@@ -91,6 +96,14 @@ Turn your inbox off, or hide one conversation. Shows a preview first. Can be und
 
 Undo `archive` or `delete`. Use `--thread ID` for one conversation.
 
+### scope
+
+Show which inbox this folder uses. Add `global`, `project` or `directory` to change the scope for every project. Run [guided setup](setup.md#choose-who-shares-an-inbox) afterwards if you use the MCP server.
+
+| Option | Effect |
+|---|---|
+| `--all` | List every inbox on this computer |
+
 ### models
 
 Show or change the model settings for discussions.
@@ -137,6 +150,7 @@ Show or change the model settings for discussions.
 | `--apply` | Make the changes without asking |
 | `--undo` | Remove what setup added |
 | `--client claude` | Only this client, `claude` or `codex`. Repeatable. |
+| `--scope NAME` | Which sessions share an inbox: `global`, `project` or `directory` |
 | `--session NAME` | Session name. The default is the project folder name. |
 | `--project FOLDER` | Project to set up. The default is the current folder. |
 | `--profile NAME` | Effort profile for every selected client |
@@ -166,7 +180,8 @@ Show or change the model settings for discussions.
 | Option | Effect |
 |---|---|
 | `--me ADDRESS` | Address for every call. Required. |
-| `--board FOLDER` | Use another folder in place of `~/.modelogue` |
+| `--folder FOLDER` | Find the inbox for this folder. Use `.` for the folder your assistant opened. Without it, the server uses the global inbox. |
+| `--board FOLDER` | Keep mail in this folder and ignore scopes |
 | `--discuss-turns N`, `--discuss-budget N`, `--discuss-usage N` | Allow [discussions](discussions.md#discussions-over-mcp) up to these totals |
 
 | Tool | Does |

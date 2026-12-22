@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Check that each mail scope keeps other projects out. Everything runs in disposable folders."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.request import urlopen
+
+SCRIPTS = Path(__file__).resolve().parent / "modelogue/scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import dashboard
+import scopes
+
+A, B = "Claude | app", "Codex | app"
+
+
+class ScopeTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        environment = patch.dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def repo(self, name, remote=None):
+        path = self.root / name
+        (path / ".git").mkdir(parents=True)
+        (path / "src").mkdir()
+        self.remote(path, remote)
+        return path
+
+    def remote(self, path, url):
+        (path / ".git/config").write_text("[core]\n\tbare = false\n" + (f'[remote "origin"]\n\turl = {url}\n' if url else ""))
+
+    def cli(self, folder, me, *args, code=0):
+        result = subprocess.run([sys.executable, SCRIPTS / "board.py", "--me", me, *map(str, args)], cwd=folder,
+                                capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, code, result.stderr)
+        self.errors = result.stderr
+        return json.loads(result.stdout) if not code else result.stderr
+
+    def bodies(self, folder, me=B, *options):
+        return [row["body"] for row in self.cli(folder, me, *options, "inbox")]
+
+    def place(self, folder, scope="project"):
+        return scopes.resolve(scope, folder).folder
+
+    def test_everything_is_shared_until_a_scope_is_chosen(self):
+        one, two = self.repo("one"), self.repo("two")
+        self.cli(one, A, "send", B, "hello")
+        self.assertEqual(self.bodies(two), ["hello"])
+        self.assertEqual(self.cli(one, A, "scope")["scope"], "global")
+
+    def test_identical_names_do_not_meet_across_projects(self):
+        one, two = self.repo("one"), self.repo("two")
+        self.cli(one, A, "scope", "project")
+        sent = self.cli(one, A, "send", B, "secret")["queued"]
+        self.assertEqual(self.bodies(one / "src"), ["secret"])
+        self.assertEqual(self.bodies(two), [])
+        self.assertEqual([row["address"] for row in self.cli(two, B, "sessions")], [B])
+        self.assertEqual(self.cli(two, B, "history"), [])
+        self.assertNotIn(A, json.dumps(self.cli(two, B, "inboxes")))
+        self.assertNotIn("one", json.dumps(self.cli(two, B, "scope")))
+        self.cli(two, B, "ack", sent, code=2)
+        self.cli(two, B, "reply", sent, "stolen", code=2)
+        self.assertEqual(self.bodies(one), ["secret"])
+
+    def test_directory_scope_uses_the_exact_folder(self):
+        one = self.repo("one")
+        self.cli(one, A, "scope", "directory")
+        self.cli(one, A, "send", B, "here")
+        self.assertEqual(self.bodies(one / "src"), [])
+        self.assertEqual(self.bodies(one / "src", B, "--folder", ".."), ["here"])
+
+    def test_one_command_can_use_another_scope(self):
+        one = self.repo("one")
+        self.cli(one, A, "send", B, "old mail")
+        self.cli(one, A, "scope", "project")
+        self.assertEqual(self.bodies(one), [])
+        self.assertIn("--scope global", self.errors)
+        self.assertEqual(self.bodies(one, B, "--scope", "global"), ["old mail"])
+        self.assertEqual(self.bodies(one), [])
+        self.assertNotIn("--scope global", self.errors)
+
+    def test_folders_outside_a_repository_use_the_global_inbox(self):
+        self.assertEqual(self.place(self.root), self.home / ".modelogue")
+
+    def test_clones_of_one_repository_share(self):
+        urls = ["https://github.com/Team/App.git", "git@github.com:team/app.git", "ssh://git@github.com:22/team/app/",
+                "https://user:hunter2@github.com/team/app"]
+        places = {self.place(self.repo(f"clone{i}", url)) for i, url in enumerate(urls)}
+        self.assertEqual(len(places), 1)
+        for other in ("https://gitlab.com/team/app.git", "https://github.com/fork/app.git", None, "../app.git", "C:\\app.git"):
+            self.assertNotIn(self.place(self.repo(f"other{len(list(self.root.iterdir()))}", other)), places)
+
+    def test_worktrees_share_and_submodules_do_not(self):
+        main = self.repo("main")
+        (main / ".git/worktrees/side").mkdir(parents=True)
+        (main / ".git/worktrees/side/commondir").write_text("../..\n")
+        (main / ".git/modules/lib").mkdir(parents=True)
+        for name, target in (("side", "worktrees/side"), ("main/lib", "modules/lib")):
+            (self.root / name).mkdir()
+            (self.root / name / ".git").write_text(f"gitdir: {(main / '.git' / target).as_posix()}\n")
+        self.assertEqual(self.place(self.root / "side"), self.place(main))
+        self.assertNotEqual(self.place(main / "lib"), self.place(main))
+
+    def test_adding_a_remote_keeps_the_inbox(self):
+        one = self.repo("one")
+        self.cli(one, A, "scope", "project")
+        self.cli(one, A, "send", B, "early")
+        self.remote(one, "https://github.com/team/app")
+        self.assertEqual(self.bodies(one), ["early"])
+
+    def test_credentials_are_never_stored(self):
+        one = self.repo("one", "https://user:hunter2@github.com/team/app?token=hunter2")
+        self.cli(one, A, "scope", "project")
+        self.cli(one, A, "send", B, "hello")
+        for path in self.home.rglob("*.json"):
+            self.assertNotIn("hunter2", path.read_text())
+
+    def test_bad_settings_stop_instead_of_sharing(self):
+        one = self.repo("one")
+        self.cli(one, A, "scope", "project")
+        for content in ("{", '{"scope": "everyone"}', "[]"):
+            (self.home / ".modelogue/settings.json").write_text(content)
+            self.assertIn("settings.json", self.cli(one, A, "send", B, "x", code=2))
+
+    def test_model_settings_stay_shared(self):
+        one = self.repo("one")
+        self.cli(one, A, "scope", "project")
+        self.assertEqual(Path(self.cli(one, A, "models")["file"]), self.home / ".modelogue/models.json")
+
+    def server(self, folder, *args, scripts=SCRIPTS):
+        return subprocess.run([sys.executable, scripts / "mcp_server.py", "--me", B, *args], cwd=folder,
+                              stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8")
+
+    def test_server_entries_without_a_folder_only_serve_the_global_inbox(self):
+        one = self.repo("one")
+        self.cli(one, A, "scope", "project")
+        self.assertIn("--folder", self.server(one).stderr)
+
+    def test_server_refuses_its_own_folder_as_the_project(self):
+        self.cli(self.root, A, "scope", "project")
+        # A download without Git resolves to the global inbox, which must not hide the mistake.
+        shutil.copytree(SCRIPTS, self.root / "download/scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        for skill in (SCRIPTS.parent, self.root / "download"):
+            self.assertIn("--project", self.server(skill, "--folder", ".", scripts=skill / "scripts").stderr)
+
+    def test_server_uses_the_open_folder(self):
+        one = self.repo("one")
+        self.cli(one, A, "scope", "project")
+        self.server(one / "src", "--folder", ".")
+        self.assertTrue(self.place(one).exists())
+
+    def test_dashboard_lists_every_inbox(self):
+        one, two = self.repo("one"), self.repo("two")
+        self.cli(one, A, "scope", "project")
+        self.cli(one, A, "send", B, "first")
+        self.cli(two, A, "send", B, "second")
+        server, url = dashboard.dashboard(*dashboard.boards(two))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def get(path):
+            with urlopen(url + path, timeout=5) as response:
+                return json.load(response)
+
+        places = {place["name"]: place["id"] for place in get("places")}
+        self.assertEqual(set(places), {"one", "two"})
+        self.assertEqual(get("messages?root=1")[0]["body"], "second")
+        self.assertEqual(get(f"messages?root=1&place={places['one']}")[0]["body"], "first")
+        # Equal versions in two inboxes would leave the first one's messages on screen.
+        self.assertNotEqual(get("threads")["version"], get(f"threads?place={places['one']}")["version"])
+
+
+if __name__ == "__main__":
+    unittest.main()

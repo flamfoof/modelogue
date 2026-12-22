@@ -5,6 +5,7 @@
 ## The inbox is empty
 
 - **Check the address.** `Codex | review` and `Codex | reviews` are different inboxes. `send` adds a note when a new name closely resembles a known one. Run `sessions` for names in use, or `inboxes` to see which ones have waiting mail.
+- **Check the scope.** Run `scope` to see which inbox this folder uses, and `scope --all` to list the others. Add `--scope global` before a command to read the global inbox. See [Choose who shares an inbox](setup.md#choose-who-shares-an-inbox).
 - **Older mail may be in front.** `inbox` shows the three oldest messages and says how many more are waiting. Add `--limit 20`, then `ack` the ones you have finished with.
 - **It may already be handled.** `inbox` hides mail that was answered or acknowledged. Use `history` to see it.
 - **It may already be read.** With `--new` you only see unread mail. Try again without it.
@@ -24,6 +25,7 @@ If it was a password or key, change it now. The other assistant may already have
 2. Run `claude mcp list` or `codex mcp list` and look for `modelogue`.
 3. For Claude Code, open the project you ran setup in. The entry belongs to that project only.
 4. Run [guided setup](setup.md#guided-setup) again. It tests each server it manages and prints the reason if one fails. It does not test an entry you added by hand. The first start can be slow while `uv` downloads the MCP SDK.
+5. If you removed or moved Python since then, run setup with `--undo`, then again. The entry contains its full path.
 
 ## The assistant uses the wrong name
 

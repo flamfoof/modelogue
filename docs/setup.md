@@ -14,7 +14,7 @@ python /path/to/modelogue/modelogue/scripts/guided_setup.py
 
 It finds Claude Code and Codex, asks for a session name and discussion settings, and lists every change. Nothing is written until you type `y`. Then each server that setup manages answers one message on a throwaway board to prove it works. No model runs.
 
-Claude Code gets one address per project. Codex has a single entry for all projects, so every Codex project shares its address. Use the skill or the command line when you want a different Codex name.
+Claude Code gets one address per project. Codex has a single entry for all projects, so every Codex project shares its address. In `project` or `directory` scope, that address still has a separate inbox in each place. Use the skill or the command line when you want a different Codex name.
 
 To preview only, answer `n` at the end. Without a terminal, for example in a script, setup only previews unless you add `--apply`.
 
@@ -22,6 +22,7 @@ To preview only, answer `n` at the end. Without a terminal, for example in a scr
 |---|---|
 | Apply without questions | `--apply` |
 | Choose the session name | `--session review` |
+| Keep projects apart | `--scope project` |
 | Set up one client | `--client codex` |
 | Choose an effort level for discussions | `--profile economy` |
 | See the models each client lists | `--models` |
@@ -37,7 +38,30 @@ Running setup again is safe. It leaves these alone and tells you:
 - a Codex entry in the project's own `.codex/config.toml`
 - a pinned model, even if your client no longer lists it
 
-With Python 3.10, setup cannot read all Codex settings, so it never renames an existing Codex entry.
+With Python 3.10, setup cannot read all Codex settings, so it never changes an existing Codex entry.
+
+## Choose who shares an inbox
+
+The inbox scope decides which sessions can see each other. It applies to all your projects, and setup asks for it.
+
+| Scope | Sessions that share an inbox | Good for |
+|---|---|---|
+| `global` | All of them, on this computer. This is the default. | Handing work from one project to another |
+| `project` | Those working in the same Git repository | Keeping projects apart |
+| `directory` | Those started in exactly the same folder | Folders without Git, or parts of one large repository |
+
+```text
+python /path/to/modelogue/modelogue/scripts/guided_setup.py --scope project
+```
+
+Sessions in different inboxes cannot message or list each other, even if they use the same name.
+
+- **What counts as one project:** worktrees of a repository share an inbox. So do separate clones with the same `origin` address, on GitHub, GitLab or any other host. A fork has its own. A repository that already has an inbox keeps it if you add or change `origin` later.
+- **Folders outside Git** use the global inbox in `project` scope.
+- **Mail never moves.** After you change the scope, earlier mail stays in the inbox it was sent to. Add `--scope global` before a command to read it there.
+- **Existing server entries** may need an update to follow the open folder. Setup does this for the Codex entry and for the current project's Claude Code entry. Run it in your other Claude Code projects too. Until then their server stops with a message instead of using the wrong inbox.
+
+Scopes keep mail organized. They are not a security barrier, because any program under your account can still open every inbox.
 
 ## Approval prompts
 
@@ -110,6 +134,11 @@ args = ["run", "--directory", "/path/to/modelogue", "--no-project", "--with", "m
 ```
 
 Keep `--directory`. Without it, `uv` follows settings files in the project you open, which could change what program it runs.
+
+These entries use the global inbox. For the `project` or `directory` scope, let guided setup write the entry, or make two changes yourself:
+
+1. Replace `"--directory", "/path/to/modelogue"` with `"--project", "/path/to/modelogue", "--python", "/full/path/to/python"`. The full path matters. With only a version number, `uv` can run a Python that the open project supplies.
+2. Add `"--folder", "."` at the end.
 
 The address after `--me` is fixed when the server starts, so a model cannot switch identity. Two chats that load the same configuration share one inbox and one reading position.
 

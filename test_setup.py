@@ -17,6 +17,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import guided_setup
 import model_settings
+import scopes
 
 REAL_LAUNCHER = guided_setup.launcher
 
@@ -301,6 +302,66 @@ class SetupTest(unittest.TestCase):
         self.run_setup("--apply")
         self.assertEqual(len(self.entries()), 2)
 
+    def commands(self):
+        return {name: [entry["command"], *entry["args"]] for name, client in guided_setup.CLIENTS.items()
+                if (entry := client.registered(self.project))}
+
+    def older_entries(self):
+        """Write the entries that setup created before it could separate inboxes."""
+        self.run_setup("--apply", "--session", "first")
+        self.edit_entries(lambda entry: entry.update(args=entry["args"][:entry["args"].index("--folder")]))
+
+    def test_scope_is_saved_and_servers_follow_the_open_folder(self):
+        self.assertIn("project", self.run_setup("--apply", "--scope", "project"))
+        self.assertEqual(scopes.saved(), "project")
+        for command in self.commands().values():
+            self.assertEqual(command[-2:], ["--folder", "."])
+        self.run_setup("--apply")
+        self.assertEqual(scopes.saved(), "project")
+
+    def test_scope_preview_and_undo_leave_the_choice_alone(self):
+        self.run_setup("--scope", "directory")
+        self.assertIsNone(scopes.saved())
+        self.run_setup("--apply", "--scope", "directory")
+        self.run_setup("--undo", "--apply")
+        self.assertEqual(scopes.saved(), "directory")
+
+    def test_scope_can_be_chosen_when_asked(self):
+        answers = {"Inbox": "Directory", "Apply": "y"}
+        self.run_setup(ask=lambda prompt: next((v for k, v in answers.items() if k in prompt), ""))
+        self.assertEqual(scopes.saved(), "directory")
+        self.assertIn("Choose", self.run_setup(ask=lambda prompt: "team" if "Inbox" in prompt else "", code=1))
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), "Changing a Codex entry needs tomllib")
+    def test_older_entries_change_only_when_a_scope_needs_it(self):
+        self.older_entries()
+        before = self.commands()
+        self.run_setup("--apply")
+        self.assertEqual(self.commands(), before)
+        self.assertIn("follow the open folder", self.run_setup("--apply", "--scope", "project"))
+        self.assertEqual(self.entries(), {"claude": "Claude | first", "codex": "Codex | first"})
+        for command in self.commands().values():
+            self.assertEqual(command[-2:], ["--folder", "."])
+
+    def test_customized_older_entries_are_explained(self):
+        self.older_entries()
+        self.edit_entries(lambda entry: entry["args"].extend(["--discuss-turns", "4"]))
+        before = self.commands()
+        output = self.run_setup("--apply", "--scope", "project")
+        self.assertEqual(output.count("--folder"), 2)
+        self.assertEqual(self.commands(), before)
+
+    def test_uv_keeps_the_open_folder_without_trusting_it(self):
+        with patch.object(guided_setup, "find", lambda name: "uv"):
+            command = REAL_LAUNCHER()
+        self.assertEqual(command[command.index("--project") + 1], str(guided_setup.SKILL))
+        self.assertTrue(os.path.isabs(command[command.index("--python") + 1]))
+        self.assertNotIn("--directory", command)
+        entry = dict(command="uv", args=command[1:])
+        self.assertFalse(guided_setup.follows_project(entry))
+        entry["args"][entry["args"].index("--python") + 1] = "3.14"
+        self.assertTrue(guided_setup.follows_project(entry))
+
     def test_ends_with_a_message_to_try(self):
         self.assertIn("/modelogue Ask Codex | demo", self.run_setup("--apply", "--session", "demo"))
         self.assertNotIn("/modelogue Ask", self.run_setup("--session", "demo"))
@@ -312,12 +373,6 @@ class SetupTest(unittest.TestCase):
         with patch.dict(os.environ, PATH=str(folder)):
             self.run_setup("--apply")
             self.assertEqual(len(self.entries()), 2)
-
-    def test_uv_ignores_settings_in_the_current_folder(self):
-        with patch.object(guided_setup, "find", lambda name: name):
-            command = REAL_LAUNCHER()
-        self.assertEqual(command[command.index("--directory") + 1], str(guided_setup.SKILL))
-        self.assertLess(command.index("--directory"), command.index("python"))
 
     @unittest.skipUnless(os.name == "nt", "Batch files only exist on Windows")
     def test_batch_clients_refuse_unsafe_paths(self):

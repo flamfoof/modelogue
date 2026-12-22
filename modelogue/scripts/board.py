@@ -10,6 +10,7 @@ from pathlib import Path
 
 from delivery import notify, wait_for_mail, wake_lock
 import mailboxes
+import scopes
 
 
 def address(value):
@@ -254,8 +255,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.set_defaults(tokens=False, max_tokens=None, compact=False, new=False, peer=None, wait=None, thread=None)
     parser.add_argument("--me", required=True, type=address)
+    parser.add_argument("--scope", dest="use_scope", choices=list(scopes.MODES), help="Use this scope for one command")
+    parser.add_argument("--folder", help="Folder that decides the inbox (default current folder)")
     actions = parser.add_subparsers(dest="action", required=True)
     inbox = actions.add_parser("inbox")
+    scope = actions.add_parser("scope", help="Show or change which sessions share an inbox")
+    scope.add_argument("choice", nargs="?", choices=list(scopes.MODES))
+    scope.add_argument("--all", action="store_true", help="List every inbox on this computer")
     models = actions.add_parser("models", help="Inspect or initialize local discussion settings")
     mode = models.add_mutually_exclusive_group()
     mode.add_argument("--list", action="store_true", help="Show the client's cached models and efforts")
@@ -337,8 +343,19 @@ def main():
             parser.error(str(error))
     if args.max_tokens is not None and args.max_tokens < 1:
         parser.error("--max-tokens must be positive")
-    folder = Path.home() / ".modelogue"
+    folder = scopes.home()
     try:
+        if args.action == "scope":
+            if args.choice:
+                scopes.save(args.choice)
+            current = scopes.resolve(args.use_scope, args.folder)
+            result = dict(scope=args.use_scope or scopes.saved() or "global", inbox=current.name, detail=current.detail)
+            if args.all:
+                result["inboxes"] = [dict(scope=item.scope, name=item.name, detail=item.detail) for item in scopes.everywhere()]
+            print(json.dumps(result))
+            if args.choice:
+                print("Restart open assistant sessions so that MCP servers use this scope.", file=sys.stderr)
+            return
         if args.action in ("models", "converse"):
             import model_settings
             path = folder / "models.json"
@@ -355,9 +372,12 @@ def main():
                 print(json.dumps(dict(address=args.me, file=str(path), **settings)))
                 return
             args.profiles = model_settings.load(path)
+        place = scopes.resolve(args.use_scope, args.folder)
+        folder = place.folder
         if args.action == "converse":
             from conversation import converse
             encoding = load_tokenizer()
+            scopes.prepare(place)
             with open_board(folder) as db:
                 report = converse(db, args, encoding, run)
             print(json.dumps(report))
@@ -371,7 +391,9 @@ def main():
                 parser.error(f"Body is {size} o200k_base tokens, limit {args.max_tokens}. Nothing sent.")
             if args.tokens:
                 print(f"body_tokens={size} encoding=o200k_base", file=sys.stderr)
-        folder.mkdir(mode=0o700, exist_ok=True)
+        if scopes.prepare(place) and (scopes.home() / "board.sqlite3").exists():
+            print(f"Started a separate inbox for {place.name}. Earlier mail may be in the global inbox. "
+                  "Add --scope global before the command to read it.", file=sys.stderr)
         guard = wake_lock(folder, args.me, args.peer) if args.action == "wake" else nullcontext()
         with guard, open_board(folder) as db:
             result = perform(db, args)

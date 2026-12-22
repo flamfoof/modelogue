@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Read-only, loopback dashboard for the current user's Modelogue board."""
+"""Read-only, loopback dashboard for every Modelogue inbox of the current user."""
 import json
 import secrets
 import sqlite3
 import threading
-from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import mailboxes
+import scopes
 
 
 def threads(db):
@@ -57,12 +57,38 @@ def messages(db, root, before=None, limit=100):
     return [dict(row) for row in rows]
 
 
-def dashboard(db):
+def connect(folder):
+    db = sqlite3.connect((folder / "board.sqlite3").as_uri() + "?mode=ro", uri=True, check_same_thread=False)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def boards(start=None):
+    """Return a connection to the inbox for this folder, or the latest one used, and its identifier."""
+    places = scopes.everywhere()
+    if not places:
+        return None, None
+    current = scopes.resolve(start=start).folder
+    chosen = next((item for item in places if item.folder == current), None) or max(
+        places, key=lambda item: (item.folder / "board.sqlite3").stat().st_mtime)
+    return connect(chosen.folder), chosen.folder.name
+
+
+def dashboard(db, opened=None):
+    """Serve db first. Other inboxes open when the reader selects them."""
+    connections = {opened: db}
     prefix = "/" + secrets.token_urlsafe(24) + "/"
     lock = threading.Lock()
     assets = {"": ("dashboard.html", "text/html"), "style.css": ("style.css", "text/css"),
               "app.js": ("app.js", "text/javascript")}
     site = Path(__file__).resolve().parent.parent / "dashboard"
+
+    class Server(ThreadingHTTPServer):
+        def server_close(self):
+            super().server_close()
+            with lock:
+                for connection in connections.values():
+                    connection.close()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -78,17 +104,25 @@ def dashboard(db):
             if route in assets:
                 name, mime = assets[route]
                 data = (site / name).read_bytes()
-            elif route in ("threads", "messages", "inboxes"):
+            elif route in ("threads", "messages", "inboxes", "places"):
                 params = parse_qs(url.query)
                 try:
                     with lock:
-                        version = db.execute("PRAGMA data_version").fetchone()[0]
+                        places = {item.folder.name: item for item in scopes.everywhere()} if opened else {}
+                        name = params.get("place", [opened])[0]
+                        if name not in connections:
+                            connections[name] = connect(places[name].folder)
+                        db = connections[name]
+                        version = f"{name}:{db.execute('PRAGMA data_version').fetchone()[0]}"
                         if route == "inboxes":
                             ready = db.execute("SELECT 1 FROM sqlite_master WHERE name='hidden_mail'").fetchone()
                             payload = mailboxes.directory(db) if ready else []
+                        elif route == "places":
+                            payload = [dict(id=key, name=item.name, scope=item.scope, detail=item.detail,
+                                            open=key == opened) for key, item in places.items()]
                         elif route == "threads":
                             # Running status also expires by time, without a SQLite write.
-                            if params.get("since") == [str(version)]:
+                            if params.get("since") == [version]:
                                 self.send_response(204)
                                 self.end_headers()
                                 return
@@ -120,20 +154,21 @@ def dashboard(db):
             self.end_headers()
             self.wfile.write(data)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = Server(("127.0.0.1", 0), Handler)
     return server, f"http://127.0.0.1:{server.server_port}{prefix}"
 
 
 if __name__ == "__main__":
-    path = Path.home() / ".modelogue/board.sqlite3"
-    if not path.is_file():
+    try:
+        board, opened = boards()
+    except (ValueError, OSError) as error:
+        raise SystemExit(str(error))
+    if not board:
         raise SystemExit("Run a Modelogue board command first to create the local database.")
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, check_same_thread=False)) as db:
-        db.row_factory = sqlite3.Row
-        server, address = dashboard(db)
-        with server:
-            print(address, flush=True)
-            try:
-                server.serve_forever()
-            except KeyboardInterrupt:
-                pass
+    server, address = dashboard(board, opened)
+    with server:
+        print(address, flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass

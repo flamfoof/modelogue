@@ -129,7 +129,8 @@ function draw() {
   stats(t.report);
 }
 async function get(route) {
-  const response = await fetch(route);
+  const place = $("place").value;
+  const response = await fetch(route+(place ? (route.includes("?") ? "&" : "?")+"place="+encodeURIComponent(place) : ""));
   if (!response.ok) throw Error("Board unavailable");
   if (response.status !== 204) return response.json();
 }
@@ -154,8 +155,10 @@ async function selectThread(t, older=false) {
 async function refresh(force=false) {
   if (busy) return;
   busy = true;
+  const place = $("place").value;
   try {
-    const data = await get("threads?since="+(force ? "" : version));
+    const data = await get("threads?since="+(force ? "" : encodeURIComponent(version)));
+    if (place !== $("place").value) return;
     online(true);
     if (!data) return;
     all = data.threads;
@@ -172,7 +175,10 @@ async function refresh(force=false) {
       draw();
     }
   } catch { online(false); }
-  finally { busy = false; }
+  finally {
+    busy = false;
+    if (place !== $("place").value) refresh(true);
+  }
 }
 $("inboxes").onclick = async () => {
   const boxes = $("boxes");
@@ -189,6 +195,28 @@ $("inboxes").onclick = async () => {
     }
   } catch { boxes.textContent = "Inboxes unavailable. Check the dashboard server version."; }
 };
+async function places() {
+  try {
+    const items = await get("places"), select = $("place"), chosen = select.value;
+    select.replaceChildren(...items.map(item => {
+      const option = el("option","",item.name+(item.scope === "global" ? "" : " · "+item.scope));
+      option.value = item.id;
+      option.title = item.detail;
+      option.selected = chosen ? item.id === chosen : item.open;
+      return option;
+    }));
+    select.hidden = items.length < 2;
+  } catch { online(false); }
+}
+$("place").onchange = () => {
+  request++;
+  current = undefined;
+  page = [];
+  version = "";
+  $("heading").replaceChildren();
+  $("stats").replaceChildren();
+  refresh(true);
+};
 $("search").oninput = list;
 $("filters").onclick = e => {
   if (!e.target.dataset.filter) return;
@@ -197,6 +225,6 @@ $("filters").onclick = e => {
   list();
 };
 $("older").onclick = () => selectThread(current,true);
-$("refresh").onclick = () => refresh(true);
-refresh();
+$("refresh").onclick = () => places().then(() => refresh(true));
+places().then(() => refresh());
 setInterval(() => { if (!document.hidden) refresh(); },3000);

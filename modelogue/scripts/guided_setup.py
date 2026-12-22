@@ -15,6 +15,7 @@ import threading
 from pathlib import Path
 
 import model_settings
+import scopes
 from adapter import Adapter
 from programs import check_arguments, command_line, find, protected
 
@@ -28,11 +29,28 @@ def launcher():
     uv = find("uv")
     if uv:
         # Avoid < and > here. Clients installed as .cmd shims would treat them as redirection.
-        # uv reads .python-version and uv.toml from its folder, so keep it out of the user's project.
-        return [uv, "run", "--directory", str(SKILL), "--no-project", "--with", "mcp~=2.4", "python", str(SERVER)]
+        # The server must start in the open folder to find its inbox, but uv would also take settings and
+        # a virtual environment from there. --project moves the settings, and only a full Python path
+        # stops uv from running the project's own .venv.
+        python = getattr(sys, "_base_executable", None) or sys.executable
+        return [uv, "run", "--project", str(SKILL), "--python", python, "--no-project", "--with", "mcp~=2.4",
+                "python", str(SERVER)]
     if importlib.util.find_spec("mcp"):
         return [sys.executable, str(SERVER)]
     raise ValueError("Install uv, or run python -m pip install mcp, then retry.")
+
+
+def server_command(address):
+    return [*launcher(), "--me", address, "--folder", "."]
+
+
+def former_command(address):
+    """The entry that setup wrote before inboxes could be separated."""
+    command = launcher()
+    if "--project" in command:
+        start = command.index("--project")
+        command[start:start + 4] = ["--directory", str(SKILL)]
+    return [*command, "--me", address]
 
 
 def run(client, *args, project, check=True):
@@ -188,7 +206,10 @@ def moved(entry):
 
 def follows_project(entry):
     """True if uv would read settings from the open project, which could change what it runs."""
-    return Path(entry.get("command") or "").stem.lower() == "uv" and "--directory" not in entry["args"]
+    args = entry["args"]
+    if Path(entry.get("command") or "").stem.lower() != "uv" or "--directory" in args:
+        return False
+    return not ("--project" in args and "--python" in args[:-1] and os.path.isabs(args[args.index("--python") + 1]))
 
 
 def extras(entry):
@@ -199,7 +220,8 @@ def extras(entry):
 
 def customized(entry):
     """True unless setup would write exactly this entry, so nothing is lost by replacing it."""
-    return extras(entry) or [entry.get("command"), *entry["args"]] != [*launcher(), "--me", address_of(entry)]
+    address = address_of(entry)
+    return extras(entry) or [entry.get("command"), *entry["args"]] not in (server_command(address), former_command(address))
 
 
 def is_link(path):
@@ -241,7 +263,7 @@ def plan_skill(client, undo):
     return "change" if undo else "ok", f"skill link {path}", lambda: unlink(path)
 
 
-def plan_server(client, project, address, explicit, undo):
+def plan_server(client, project, address, explicit, undo, scope):
     def confirm(action, expected):
         action()
         entry = client.registered(project)
@@ -261,7 +283,7 @@ def plan_server(client, project, address, explicit, undo):
             if not explicit or client is Codex:
                 return "skip", f"MCP entry in {wider[1]} already runs {current}, left alone", None
             text += f". This overrides {current} in {wider[1]}"
-        command = [*launcher(), "--me", address]
+        command = server_command(address)
         check_arguments(find(client.label.lower()), command)
         return "change", text, lambda: confirm(lambda: client.add(project, command), address)
     current = address_of(entry)
@@ -278,12 +300,19 @@ def plan_server(client, project, address, explicit, undo):
     if follows_project(entry):
         return "skip", (f"MCP entry for {current} lets uv follow settings in the open project, which could change what "
                         f'it runs. Add "--directory", "{SKILL.as_posix()}" after "run" in its arguments'), None
-    if current.lower() == address.lower() or not explicit:
+    # A server without --folder only knows the global inbox.
+    outdated = scope != "global" and "--folder" not in entry["args"]
+    if outdated and customized(entry):
+        return "skip", (f"MCP entry for {current} has custom settings and only knows the global inbox. Run --undo first "
+                        "to replace it, or see docs/setup.md to add --folder yourself"), None
+    if not explicit:
+        address = current
+    if current.lower() == address.lower() and not outdated:
         return "ok", f"MCP server as {current} for {client.scope}", None
     if customized(entry):
         return "skip", (f"MCP entry for {current} has custom settings, left alone. Edit its --me yourself, "
                         "or run --undo first to replace it"), None
-    command = [*launcher(), "--me", address]
+    command = server_command(address)
     check_arguments(find(client.label.lower()), command)
 
     def replace():
@@ -291,9 +320,11 @@ def plan_server(client, project, address, explicit, undo):
         try:
             confirm(lambda: client.add(project, command), address)
         except BaseException:  # Ctrl+C here would otherwise leave no entry.
-            client.add(project, [*command[:-1], current])
+            client.add(project, [entry["command"], *entry["args"]])
             raise
 
+    if current.lower() == address.lower():
+        return "change", f"MCP server as {current}, updated to follow the open folder, for {client.scope}", replace
     return "change", f"MCP server address from {current} to {address} for {client.scope}", replace
 
 
@@ -405,6 +436,16 @@ def setup(args, ask):
     label = default if label is None else label
     if not re.fullmatch(r"[\w .-]+", label) or "\n" in label or not label.strip():
         raise ValueError("Use letters, numbers, spaces, dots, dashes or underscores in the session name")
+    scope = args.scope
+    if prompting and not scope:
+        print("Which sessions should share an inbox?")
+        for mode, meaning in scopes.MODES.items():
+            print(f"  {mode}: {meaning}")
+        scope = ask(f"Inbox scope [{scopes.saved() or 'global'}]: ").strip().lower() or None
+        if scope and scope not in scopes.MODES:
+            raise ValueError(f"Choose {', '.join(scopes.MODES)}")
+    kept = scope is None or scope == (scopes.saved() or "global")
+    scope = scope or scopes.saved() or "global"
     if prompting:
         print("Optional settings for discussions, where Claude and Codex settle one question by themselves. "
               "Press Enter to keep each one.")
@@ -426,7 +467,7 @@ def setup(args, ask):
         entry = None if explicit else client.registered(project)
         addresses[name] = entry and address_of(entry) or address
         steps.append((client.label, *plan_skill(client, args.undo)))
-        steps.append((client.label, *plan_server(client, project, address, explicit, args.undo)))
+        steps.append((client.label, *plan_server(client, project, address, explicit, args.undo, scope)))
         if not args.undo and (name in models or name in efforts):
             wanted = models.get(name), efforts.get(name)
             profiles = model_settings.choose(path, client.label, *wanted)
@@ -437,6 +478,9 @@ def setup(args, ask):
                 text += f". {addresses[name]} has its own setting, which takes priority"
             steps.append((client.label, "ok" if same else "change", text, lambda c=client, w=wanted:
                           model_settings.save(path, model_settings.choose(path, c.label, *w))))
+    if not args.undo:
+        steps.append(("Inbox", "ok" if kept else "change", f"{scope} scope, shared by {scopes.MODES[scope]}",
+                      lambda: scopes.save(scope)))
     verbs = {"ok": "nothing to remove" if args.undo else "ready", "skip": "skip",
              "change": "remove" if args.undo else "set up"}
     for client, state, text, _ in steps:
@@ -480,6 +524,7 @@ def main(argv=None, ask=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", action="append", choices=list(CLIENTS), help="Limit to this client, repeatable")
     parser.add_argument("--session", help="Session name, by default the project folder name")
+    parser.add_argument("--scope", choices=list(scopes.MODES), help="Which sessions share an inbox, for every project")
     parser.add_argument("--project", default=".", help="Project that Claude Code opens (default current folder)")
     parser.add_argument("--model", action="append", default=[], metavar="CLIENT=ID",
                         help="Pin a listed discussion model, or use default to follow the client")

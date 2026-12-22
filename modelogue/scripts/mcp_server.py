@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 
 import board
+import scopes
 from adapter import Adapter
 
 
@@ -18,7 +19,7 @@ INSTRUCTIONS = (
 )
 
 
-def build(adapter):
+def build(adapter, place=None):
     try:
         import anyio
         try:
@@ -31,7 +32,10 @@ def build(adapter):
     except ImportError as error:
         raise ValueError("The MCP server requires the MCP SDK. Install with python -m pip install mcp") from error
 
-    server = Server("modelogue", instructions=INSTRUCTIONS.format(me=adapter.me), log_level="WARNING")
+    instructions = INSTRUCTIONS.format(me=adapter.me)
+    if place and place.scope != "global":
+        instructions += f" This inbox is only for the {place.scope} {place.name}. Other inboxes cannot be reached from here."
+    server = Server("modelogue", instructions=instructions, log_level="WARNING")
 
     def tool(read_only=False, open_world=False):
         hints = ToolAnnotations(**dict(readOnlyHint=read_only, destructiveHint=False, openWorldHint=open_world))
@@ -110,6 +114,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--me", required=True, type=board.address, help="Address for every call")
     parser.add_argument("--board", type=Path, metavar="FOLDER", help="Use this folder instead of ~/.modelogue")
+    parser.add_argument("--folder", help="Folder that decides the inbox. Use . for the folder the client opened.")
     for name, purpose in (("turns", "model calls"), ("budget", "posted o200k_base tokens"),
                           ("usage", "reported provider tokens")):
         parser.add_argument(f"--discuss-{name}", type=int, metavar="N",
@@ -124,7 +129,18 @@ def main():
             parser.error("Discussions need a named Claude or Codex --me address")
         allowance = dict(zip(("turns", "budget", "usage_limit"), limits))
     try:
-        server = build(Adapter(args.me, folder=args.board, allowance=allowance))
+        place = None if args.board else scopes.resolve(None if args.folder else "global", args.folder)
+        separate = place and (scopes.saved() or "global") != "global"
+        if separate and not args.folder:
+            # A server started elsewhere would silently pick the wrong inbox.
+            raise ValueError(f"The {scopes.saved()} scope needs --folder in this MCP entry. Run guided setup again.")
+        if separate and Path(args.folder).resolve() == Path(__file__).resolve().parent.parent:
+            raise ValueError("The server started in Modelogue's own folder. Replace --directory with --project and "
+                             "--python in this MCP entry, or run guided setup again.")
+        if place:
+            scopes.prepare(place)
+        server = build(Adapter(args.me, folder=place.folder if place else args.board, allowance=allowance,
+                               settings=scopes.home() if place else None), place)
     except ValueError as error:
         parser.error(str(error))
     server.run("stdio")

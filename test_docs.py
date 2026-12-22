@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 SCRIPTS = ROOT / "modelogue/scripts"
 PAGES = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md", *sorted((ROOT / "docs").glob("*.md"))]
 COMMANDS = ("inbox", "history", "send", "reply", "ack", "sessions", "leave", "inboxes", "archive", "restore",
-            "delete", "models", "converse", "wake")
+            "delete", "models", "converse", "scope", "wake")
 
 
 def text(path):
@@ -54,7 +54,9 @@ class DocsTest(unittest.TestCase):
         reference = text(ROOT / "docs/commands.md")
         help_text = subprocess.run([sys.executable, SCRIPTS / "board.py", "--help"], capture_output=True,
                                    encoding="utf-8").stdout
-        listed = re.search(r"\{([a-z,]+)\}", help_text)[1].split(",")
+        listed = max(re.findall(r"\{([a-z,]+)\}", help_text), key=len).split(",")
+        for option in ("--scope", "--folder"):
+            self.assertIn(f"| `{option} ", reference.split("### inbox")[0])
         self.assertEqual(set(listed), set(COMMANDS))
         for command in COMMANDS:
             section = re.search(rf"^### {command}\n(.*?)(?=^##|\Z)", reference, re.MULTILINE | re.DOTALL)
