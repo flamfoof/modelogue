@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 SCRIPTS = ROOT / "modelogue/scripts"
 PAGES = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md", *sorted((ROOT / "docs").glob("*.md"))]
 COMMANDS = ("inbox", "history", "send", "reply", "ack", "sessions", "leave", "inboxes", "archive", "restore",
-            "delete", "models", "converse", "scope", "wake", "alerts")
+            "delete", "models", "converse", "scope", "wake", "alerts", "rename")
 
 
 def text(path):

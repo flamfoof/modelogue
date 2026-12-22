@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Check that mail follows a session to its new name. Everything runs on a disposable board."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parent / "modelogue/scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import alerts
+from adapter import Adapter
+
+OLD, NEW, PEER, THIRD = "Claude | old", "Claude | new", "Codex | peer", "Codex | third"
+
+
+class RenameTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        environment = patch.dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root))
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.board = self.root / ".modelogue"
+
+    def cli(self, me, *args, code=0):
+        result = subprocess.run([sys.executable, SCRIPTS / "board.py", "--me", me, *map(str, args)], cwd=self.root,
+                                capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, code, result.stderr)
+        return json.loads(result.stdout) if not code else result.stderr
+
+    def bodies(self, me, *args):
+        return [row["body"] for row in self.cli(me, *(args or ("inbox",)))]
+
+    def test_unread_mail_moves_and_can_be_answered(self):
+        self.cli(PEER, "send", OLD, "handled")
+        self.cli(OLD, "ack", 1)
+        self.cli(PEER, "send", OLD, "waiting")
+        self.assertEqual(self.cli(OLD, "rename", NEW)["moved"], 1)
+        self.assertEqual(self.bodies(NEW), ["waiting"])
+        self.assertEqual(self.cli(NEW, "reply", 2, "answer")["to"], PEER)
+        # Handled mail stays readable under the old name.
+        self.assertEqual(self.bodies(OLD, "history"), ["handled"])
+
+    def test_later_mail_to_the_old_name_is_forwarded(self):
+        self.cli(OLD, "send", PEER, "question")
+        self.cli(OLD, "rename", NEW)
+        sent = self.cli(PEER, "send", OLD.upper(), "direct")
+        self.assertEqual(sent["to"], NEW)
+        self.assertIn(f"is now {NEW}", sent["note"])
+        self.assertEqual(self.cli(PEER, "reply", 1, "answer")["to"], NEW)
+        self.assertEqual(self.bodies(NEW), ["direct", "answer"])
+
+    def test_group_mail_follows(self):
+        thread = self.cli(PEER, "send", OLD, "start", "--cc", THIRD)["thread"]
+        self.cli(OLD, "rename", NEW)
+        self.assertEqual(self.bodies(NEW), ["start"])
+        self.assertIn(NEW, self.cli(THIRD, "reply", thread, "from third")["to"])
+        self.assertEqual(self.bodies(NEW), ["start", "from third"])
+        self.cli(NEW, "reply", thread, "from new")
+        self.assertIn("from new", self.bodies(PEER))
+        # Naming both forms must not deliver two copies.
+        both = self.cli(PEER, "send", OLD, "again", "--cc", NEW)
+        self.assertEqual(sorted(both["to"]), sorted([PEER, NEW]))
+
+    def test_the_old_name_is_refused_instead_of_looking_empty(self):
+        self.cli(OLD, "sessions")
+        self.cli(OLD, "rename", NEW)
+        for command in (["inbox"], ["send", PEER, "x"], ["ack", 1], ["alerts", "on"], ["inbox", "--wait", 1]):
+            self.assertIn(f"now {NEW}", self.cli(OLD, *command, code=2))
+        with self.assertRaisesRegex(ValueError, f"now {NEW}".replace("|", r"\|")):
+            Adapter(OLD, folder=self.board).inbox()
+        self.assertNotIn(OLD, [row["address"] for row in self.cli(NEW, "sessions")])
+
+    def test_renaming_back_undoes_it(self):
+        self.cli(PEER, "send", OLD, "before")
+        self.cli(OLD, "rename", NEW)
+        self.cli(PEER, "send", NEW, "between")
+        self.cli(NEW, "rename", OLD)
+        self.assertEqual(self.bodies(OLD), ["before", "between"])
+        self.assertEqual(self.cli(PEER, "send", NEW, "after")["to"], OLD)
+        self.assertIn(OLD, [row["address"] for row in self.cli(PEER, "sessions")])
+        self.cli(OLD, "rename", NEW)
+        self.assertEqual(self.bodies(NEW), ["before", "between", "after"])
+
+    def test_two_renames_in_a_row(self):
+        self.cli(OLD, "sessions")
+        self.cli(OLD, "rename", NEW)
+        self.cli(NEW, "rename", "Claude | newest")
+        self.assertEqual(self.cli(PEER, "send", OLD, "x")["to"], "Claude | newest")
+        self.assertIn("now Claude | newest", self.cli(OLD, "inbox", code=2))
+        # Going back to the first name must not create a circle.
+        self.cli("Claude | newest", "rename", OLD)
+        for name in (OLD, NEW, "Claude | newest"):
+            self.assertEqual(self.cli(PEER, "send", name, "y")["to"], OLD)
+
+    def test_unsuitable_names_are_refused(self):
+        self.cli(PEER, "send", OLD, "mine")
+        self.cli(PEER, "send", "Claude | busy", "theirs")
+        self.cli("Claude | writer", "send", PEER, "theirs")
+        for name in ("Codex | new", "Claude", OLD, OLD.upper(), "Claude | busy", "Claude | writer"):
+            self.cli(OLD, "rename", name, code=2)
+        self.cli("Claude", "rename", NEW, code=2)
+        self.assertIn("Unknown", self.cli("Claude | nobody", "rename", NEW, code=2))
+        self.assertEqual(self.bodies(OLD), ["mine"])
+
+    def test_a_name_that_only_looked_around_can_be_taken(self):
+        self.cli(PEER, "send", OLD, "mine")
+        self.cli(NEW, "inbox")
+        self.cli(OLD, "rename", NEW)
+        self.assertEqual(self.bodies(NEW), ["mine"])
+
+    def test_a_forwarded_name_cannot_be_taken_by_another_session(self):
+        self.cli(OLD, "sessions")
+        self.cli(OLD, "rename", NEW)
+        self.cli("Claude | other", "sessions")
+        self.cli("Claude | other", "rename", OLD, code=2)
+
+    def test_hidden_mail_stays_hidden(self):
+        self.cli(PEER, "send", OLD, "hide me")
+        code = self.cli(OLD, "delete", "--thread", 1)["confirm"]
+        self.cli(OLD, "delete", "--thread", 1, "--confirm", code)
+        self.assertEqual(self.cli(OLD, "rename", NEW)["moved"], 0)
+        self.assertEqual(self.bodies(NEW), [])
+
+    def test_alerts_do_not_move(self):
+        self.cli(OLD, "sessions")
+        with patch.dict(os.environ, CLAUDE_CODE_MESSAGING_SOCKET="s", CLAUDE_CODE_MESSAGING_TOKEN="t"):
+            alerts.turn_on(self.board, OLD)
+        self.assertIn("alerts", self.cli(OLD, "rename", NEW)["note"])
+        for name in (OLD, NEW):
+            self.assertEqual(alerts.status(self.board, name)["alerts"], "off")
+
+
+if __name__ == "__main__":
+    unittest.main()

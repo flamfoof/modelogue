@@ -121,10 +121,18 @@ def run(db, args):
     if args.action in ("inboxes", "archive", "restore", "delete"):
         return mailboxes.manage(db, args)
     mailboxes.check_available(db, args.me)
+    if args.action not in ("history", "sessions"):
+        mailboxes.check_renamed(db, args.me)
+    if args.action == "rename" and not db.execute("""SELECT 1 FROM sessions WHERE address=:me
+            UNION ALL SELECT 1 FROM messages WHERE recipient=:me
+            UNION ALL SELECT 1 FROM group_mail WHERE member=:me LIMIT 1""", dict(me=args.me)).fetchone():
+        raise ValueError(f"Unknown session {args.me}. Give the old name with --me")
     db.execute("""INSERT INTO sessions VALUES (?, CURRENT_TIMESTAMP, ?)
         ON CONFLICT(address) DO UPDATE SET
         last_seen_utc = excluded.last_seen_utc, offline = excluded.offline""",
         (args.me, args.action == "leave"))
+    if args.action == "rename":
+        return mailboxes.rename(db, args.me, args.new_name)
     if args.action == "leave":
         return {"address": args.me, "status": "offline"}
     if args.action == "sessions":
@@ -183,6 +191,7 @@ def run(db, args):
         if args.action == "ack":
             return {"id": args.id, "handled_by": args.me}
         args.to = db.execute("SELECT sender FROM messages WHERE id = ?", (args.id,)).fetchone()[0]
+    args.to = mailboxes.current(db, args.to)
     sent = db.execute("""
         INSERT INTO messages(sender, recipient, body, reply_to) VALUES (?, ?, ?, ?)
         """, (args.me, args.to, args.body, getattr(args, "id", None)))
@@ -226,10 +235,13 @@ def perform(db, args):
         return wait_for_mail(db, args, run)
     if getattr(args, "alert", False):
         alerts.check(args)
+    wanted = getattr(args, "to", None)
     with db:
         result = run(db, args)
         if args.action == "send":
             note = mailboxes.likely_typo(db, args.me, [args.to, *(getattr(args, "cc", None) or [])])
+            if wanted != args.to:
+                note = f"{wanted} is now {args.to}. Use the new name."
             result.update(note and {"note": note} or {})
     if args.action in ("send", "reply"):
         for who in result["to"] if "thread" in result else [args.to]:
@@ -240,6 +252,10 @@ def perform(db, args):
             result["alert"] = alert
     if args.action in ("reply", "ack"):
         alerts.seen(db, args.me, [args.id])
+    if args.action == "rename":
+        # Permission to alert belongs to the chat the user chose, not to a name.
+        if alerts.turn_off(alerts.folder_of(db), args.me, args.new_name):
+            result["note"] = "Alerts are off now. Turn alerts on again under the new name."
     return result
 
 
@@ -269,7 +285,7 @@ def change_alerts(args, folder):
                     next="This chat can now be alerted. To let its own questions alert others, the user runs this in "
                          f'their own terminal: {command} --folder "{Path(args.folder or ".").resolve()}" alerts allow 10')
     if args.choice == "off":
-        return alerts.turn_off(folder, args.me)
+        alerts.turn_off(folder, args.me)
     if args.choice == "allow":
         return alerts.allow(folder, args.me, args.questions)
     return alerts.status(folder, args.me)
@@ -334,6 +350,8 @@ def main():
             page.add_argument("--before", type=message_id, help="Only IDs below this message ID")
         command.add_argument("--limit", type=int, help="Page size (1-100, default 3 except thread catch-up)")
         command.add_argument("--compact", action="store_true", help="JSON rows with one header, no timestamps")
+    actions.add_parser("rename", help="Move my unread mail to a new session name and forward later mail").add_argument(
+        "new_name", type=address)
     send = actions.add_parser("send")
     send.add_argument("to", type=address)
     send.add_argument("--cc", action="append", type=address, help="Additional named group participant")
@@ -428,6 +446,9 @@ def main():
             print(f"Started a separate inbox for {place.name}. Earlier mail may be in the global inbox. "
                   "Add --scope global before the command to read it.", file=sys.stderr)
         if args.action == "alerts":
+            with open_board(folder) as db:
+                mailboxes.setup(db)
+                mailboxes.check_renamed(db, args.me)
             print(json.dumps(change_alerts(args, folder)))
             return
         guard = wake_lock(folder, args.me, args.peer) if args.action == "wake" else nullcontext()

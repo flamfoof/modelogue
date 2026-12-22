@@ -21,6 +21,7 @@ from pathlib import Path
 from programs import check_arguments, command_line, find, protected
 
 HOURS, PER_HOUR, MOST = 12, 6, 100
+LEASE = 20  # Longer than any delivery may take.
 ASSISTANT = ("CLAUDECODE", "CLAUDE_CODE_MESSAGING_SOCKET", "CODEX_THREAD_ID")
 
 
@@ -44,7 +45,8 @@ def store(folder, create=False):
         db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS routes (
             address TEXT PRIMARY KEY COLLATE NOCASE, client TEXT NOT NULL, target TEXT NOT NULL, secret TEXT,
-            expires REAL NOT NULL, per_hour INTEGER NOT NULL, questions INTEGER NOT NULL, waiting INTEGER)""")
+            expires REAL NOT NULL, per_hour INTEGER NOT NULL, questions INTEGER NOT NULL, waiting INTEGER,
+            sending REAL)""")
         db.execute("CREATE TABLE IF NOT EXISTS sent (target TEXT, at REAL)")
         db.execute("""CREATE TABLE IF NOT EXISTS answers (
             question INTEGER PRIMARY KEY, asker TEXT COLLATE NOCASE, peer TEXT COLLATE NOCASE)""")
@@ -84,7 +86,7 @@ def turn_on(folder, me, hours=HOURS, per_hour=PER_HOUR):
     with store(folder, create=True) as db:
         db.execute("DELETE FROM routes WHERE target=?", (target,))
         db.execute("DELETE FROM answers WHERE asker=?", (me,))
-        db.execute("INSERT OR REPLACE INTO routes VALUES (?, ?, ?, ?, ?, ?, 0, NULL)",
+        db.execute("INSERT OR REPLACE INTO routes VALUES (?, ?, ?, ?, ?, ?, 0, NULL, NULL)",
                    (me, client, target, secret, time.time() + hours * 3600, per_hour))
     note = {}
     if os.environ.get("CODEX_THREAD_ID") and os.environ.get("CLAUDECODE", os.environ.get(ASSISTANT[1])):
@@ -93,11 +95,10 @@ def turn_on(folder, me, hours=HOURS, per_hour=PER_HOUR):
     return dict(status(folder, me), **note)
 
 
-def turn_off(folder, me):
+def turn_off(folder, *names):
+    """Return whether any of these names had alerts on."""
     with store(folder) as db:
-        if db:
-            db.execute("DELETE FROM routes WHERE address=?", (me,))
-    return status(folder, me)
+        return bool(db) and any([db.execute("DELETE FROM routes WHERE address=?", (name,)).rowcount for name in names])
 
 
 def allow(folder, me, questions):
@@ -129,54 +130,103 @@ def check(args):
         raise ValueError("An alert needs one other named session as recipient")
 
 
-def send_alert(db, mail, route, number, sender):
-    """Alert a chat unless it already has an open alert or reached its limit. Returns (counts, outcome)."""
+@contextmanager
+def turn(folder, address):
+    """Let one alert at a time go to a chat. Yields its route, or None.
+
+    Others wait for the outcome instead of guessing it. Only this chat is held up, never the whole inbox.
+    """
+    deadline = time.monotonic() + 2 * LEASE
+    while True:
+        with store(folder) as db:
+            route = find_route(db, address)
+            if not route:
+                break
+            if (route["sending"] or 0) <= time.time():
+                # The time limit frees the chat again if this process is killed.
+                db.execute("UPDATE routes SET sending=? WHERE address=?", (time.time() + LEASE, address))
+                break
+        if time.monotonic() > deadline:
+            raise OSError("another alert to that chat is still being sent")
+        time.sleep(0.05)
+    try:
+        yield route
+    finally:
+        if route:
+            with store(folder) as db:
+                db.execute("UPDATE routes SET sending=NULL WHERE address=? AND target=?", (address, route["target"]))
+
+
+def reserve(db, mail, route, number):
+    """Open an alert for a chat, or return why it gets none now."""
     # A message handled or hidden since then can no longer be read, so it must not block forever.
     if route["waiting"] and mail.execute("""SELECT 1 FROM messages WHERE id=? AND handled_by IS NULL
             AND id NOT IN (SELECT message_id FROM hidden_mail WHERE address=?)""",
             (route["waiting"], route["address"])).fetchone():
-        return True, "not needed: that chat was already alerted and has not read its mail yet"
+        return "not needed: that chat was already alerted and has not read its mail yet"
     db.execute("DELETE FROM sent WHERE at <= ?", (time.time() - 3600,))
     # Count by chat, because one chat can use several names.
     count = db.execute("SELECT count(*) FROM sent WHERE target=?", (route["target"],)).fetchone()[0]
     if count >= route["per_hour"]:
-        return False, f"not sent: that chat reached its limit of {route['per_hour']} alerts per hour"
+        return f"not sent: that chat reached its limit of {route['per_hour']} alerts per hour"
     db.execute("INSERT INTO sent VALUES (?, ?)", (route["target"], time.time()))
-    try:
-        outcome = deliver(route, number, sender)
-    except Closed:
-        db.execute("DELETE FROM routes WHERE address=?", (route["address"],))
-        return False, "not sent: that chat was closed or restarted. Turn alerts on again inside it"
-    except Exception as error:
-        return False, f"not sent: {error}"
     db.execute("UPDATE routes SET waiting=? WHERE address=?", (number, route["address"]))
-    return True, outcome
+    return None
 
 
-def question(db, mail, me, to, number):
-    asker, route = find_route(db, me), find_route(db, to)
-    if not asker:
-        return "not sent: This chat has not turned on alerts"
-    if not asker["questions"]:
-        return "not sent: no questions left. The user can allow more with alerts allow"
-    if not route or mail.execute("SELECT 1 FROM mailbox_state WHERE address=? AND state='deleted'", (to,)).fetchone():
-        return f"not sent: {to} has not turned on alerts"
-    if mail.execute("SELECT 1 FROM messages WHERE reply_to=?", (number,)).fetchone():
-        return "not needed: it was already answered"
-    counts, outcome = send_alert(db, mail, route, number, me)
-    if counts:
-        db.execute("UPDATE routes SET questions=questions-1 WHERE address=?", (me,))
-        db.execute("INSERT INTO answers VALUES (?, ?, ?)", (number, me, to))
-    return outcome
+def send_alert(folder, route, number, sender):
+    """Deliver an open alert. If that fails, close it and give the question back."""
+    try:
+        return deliver(route, number, sender)
+    except BaseException as error:
+        with store(folder) as db:
+            db.execute("UPDATE routes SET waiting=NULL WHERE address=? AND waiting=?", (route["address"], number))
+            if db.execute("DELETE FROM answers WHERE question=?", (number,)).rowcount:
+                db.execute("UPDATE routes SET questions=questions+1 WHERE address=?", (sender,))
+            if isinstance(error, Closed):
+                db.execute("DELETE FROM routes WHERE address=? AND target=?", (route["address"], route["target"]))
+        if isinstance(error, Closed):
+            return "not sent: that chat was closed or restarted. Turn alerts on again inside it"
+        if isinstance(error, Exception):
+            return f"not sent: {error}"
+        raise
 
 
-def answer(db, mail, me, to, original, number):
+def question(folder, mail, me, to, number):
+    with turn(folder, to) as route:
+        with store(folder) as db:
+            asker, route = find_route(db, me), route and find_route(db, to)
+            if not asker:
+                return "not sent: This chat has not turned on alerts"
+            if not asker["questions"]:
+                return "not sent: no questions left. The user can allow more with alerts allow"
+            if not route or mail.execute("SELECT 1 FROM mailbox_state WHERE address=? AND state='deleted'",
+                                         (to,)).fetchone():
+                return f"not sent: {to} has not turned on alerts"
+            if mail.execute("SELECT 1 FROM messages WHERE reply_to=?", (number,)).fetchone():
+                return "not needed: it was already answered"
+            problem = reserve(db, mail, route, number)
+            if not problem or problem.startswith("not needed"):
+                # Saved before delivery, because the answer can arrive before delivery reports success.
+                db.execute("UPDATE routes SET questions=questions-1 WHERE address=?", (me,))
+                db.execute("INSERT INTO answers VALUES (?, ?, ?)", (number, me, to))
+        return problem or send_alert(folder, route, number, me)
+
+
+def answer(folder, mail, me, to, original, number):
+    expected = "FROM answers WHERE question=? AND asker=? AND peer=?", (original, to, me)
     first = mail.execute("SELECT min(id) FROM messages WHERE reply_to=? AND sender=? COLLATE NOCASE",
                          (original, me)).fetchone()[0]
-    if first != number or not db.execute("DELETE FROM answers WHERE question=? AND asker=? AND peer=?",
-                                         (original, to, me)).rowcount:
-        return None
-    return send_alert(db, mail, find_route(db, to), number, me)[1]
+    with store(folder) as db:
+        if first != number or not db or not db.execute("SELECT 1 " + expected[0], expected[1]).fetchone():
+            return None
+    with turn(folder, to) as route:
+        with store(folder) as db:
+            route = route and find_route(db, to)
+            if not route or not db.execute("DELETE " + expected[0], expected[1]).rowcount:
+                return None
+            problem = reserve(db, mail, route, number)
+        return problem or send_alert(folder, route, number, me)
 
 
 def after_post(mail, args, result):
@@ -185,11 +235,9 @@ def after_post(mail, args, result):
     if "thread" in result or (asking and not getattr(args, "alert", False)):
         return None
     try:
-        # Sending inside the transaction makes others wait for the outcome instead of guessing it.
-        with store(folder_of(mail)) as db:
-            if asking:
-                return question(db, mail, args.me, args.to, result["queued"])
-            return db and answer(db, mail, args.me, args.to, args.id, result["queued"])
+        if asking:
+            return question(folder_of(mail), mail, args.me, args.to, result["queued"])
+        return answer(folder_of(mail), mail, args.me, args.to, args.id, result["queued"])
     except (OSError, sqlite3.Error) as error:
         return f"not sent: {error}"
 

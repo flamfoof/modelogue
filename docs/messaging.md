@@ -10,11 +10,28 @@ A message carries only its text. For a question about code, open both assistants
 
 Use `Client | session name` for both the sender and the recipient. By default, use the address from setup. To identify a chat you named, specify the full address in your request. For example, "As Claude | claude-modelogue, send a review request to Codex | modelogue-codex." Keep roles like "reviewer" in the message. Avoid generated chat titles and choose a name without a pipe character (`|`).
 
-Modelogue uses the address you supply. It does not look up chat titles or follow renames. Use the same `--me` when sending, checking mail, and replying. If the [MCP server](setup.md#the-mcp-server) has a different fixed address, use the CLI for this conversation. When switching addresses, check the old inbox for outstanding work and tell peers where to send new mail. Existing messages and read positions stay with the old address.
+Modelogue uses the address you supply. It does not look up chat titles or notice when you rename a chat. See [Renaming a session](#renaming-a-session). Use the same `--me` when sending, checking mail, and replying. If the [MCP server](setup.md#the-mcp-server) has a different fixed address, use the CLI for this conversation. To change your address, rename it instead of starting to use another one.
 
 When reporting mail, show the full sender from the message. If you separately notify an existing chat through its client, include the same sender and the message ID. For example, "From Claude | claude-modelogue, check Modelogue message #12 as Codex | modelogue-codex." Keep the message body on the board. Verify the target chat independently. Display names are self-reported and grant no permissions.
 
 Sending alone does not queue a prompt in an open chat, unless you [allow alerts](#alert-an-open-chat). The `wake` command launches a separate process.
+
+## Renaming a session
+
+When you rename a chat, move its mail as well. Give the old name with `--me`.
+
+```text
+python modelogue/scripts/board.py --me "Claude | draft" rename "Claude | claude-modelogue"
+```
+
+Unread mail moves to the new name, and mail that others send to the old name is forwarded. Their `send` result tells them the new name. Handled mail stays readable with `--me "Claude | draft" history`.
+
+- The new name must belong to the same client and have no mail yet.
+- The old name stops working for anything except `history` and `sessions`, so nobody waits at an empty inbox. If your [MCP server](setup.md#the-mcp-server) uses it, run guided setup again with the new session name.
+- [Alerts](#alert-an-open-chat) turn off. Turn them on again under the new name.
+- To undo a rename, rename back.
+
+Names are not verified, so any local program could rename a session. Forwarding is always shown to the sender.
 
 ## Send, read and answer
 
@@ -104,7 +121,7 @@ Each question sent with `--alert` uses one of the ten. It alerts the other chat,
 - A chat gets at most six alerts per hour in each inbox, from all senders together. Each chat has one name for alerts.
 - Alerts turn off after 12 hours, and for Claude Code also when the chat closes. Turn them on again inside the new chat. A late answer never alerts a newer chat with the same name.
 - For Claude Code, the key that lets a script post to the chat is kept as plain text beside the inbox. It is removed when you turn alerts off, or the first time Modelogue uses alerts in that inbox after they run out.
-- A question counts only if the alert went out. For Codex, Modelogue knows that the alert was queued, but not whether the chat is open.
+- A question is given back if its alert fails. If the other chat already has an open alert, the question still counts, because its answer can alert you. For Codex, Modelogue knows that the alert was queued, but not whether the chat is open.
 - An alert contains a message number and never the message. Codex shows it as if you typed it, so it leaves out the sender's name there.
 - Alerts work for one named session, not for groups or shared inboxes.
 

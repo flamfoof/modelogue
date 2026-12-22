@@ -232,6 +232,52 @@ class AlertTest(unittest.TestCase):
         # The failed one did not use up a question.
         self.assertEqual(alerts.status(self.folder, A)["questions"], 4)
 
+    def during(self, action):
+        """Send a question, and run something while its alert is on the way."""
+        results = []
+
+        def slow(route, number, sender):
+            if route["address"] == B and not results:
+                worker = threading.Thread(target=lambda: results.append(action(number)))
+                results.append(None)
+                worker.start()
+                worker.join(5)
+                self.assertFalse(worker.is_alive(), "blocked by an alert to another chat")
+            self.sent.append((route["address"], number, sender))
+            return "sent"
+        with patch.object(alerts, "deliver", side_effect=slow):
+            first = self.ask()
+        return first, results[-1]
+
+    def test_a_slow_alert_does_not_hold_up_other_chats(self):
+        self.both(5)
+        self.on(C, 5)
+        other = "Codex | second peer"
+        self.on(other)
+        number = self.ask(C, other)["queued"]
+        first, answer = self.during(lambda _: self.chat(other).reply(number, "answer"))
+        self.assertEqual((first["alert"], answer["alert"]), ("sent", "sent"))
+
+    def test_the_peer_can_read_and_answer_while_its_alert_is_still_being_sent(self):
+        self.both(5)
+
+        def act(number):
+            self.chat(B).inbox()
+            return self.chat(B).reply(number, "answer")
+        first, answer = self.during(act)
+        self.assertEqual((first["alert"], answer["alert"]), ("sent", "sent"))
+        self.assertEqual(alerts.status(self.folder, A)["questions"], 4)
+        self.chat(A).inbox()
+        self.assertEqual(self.ask()["alert"], "sent")
+
+    def test_an_interrupted_alert_does_not_block_the_next_one(self):
+        self.both(5)
+        with patch.object(alerts, "deliver", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.ask()
+        self.chat(B).inbox()
+        self.now += 60
+        self.assertEqual(self.ask()["alert"], "sent")
+
     def test_a_repeated_page_can_alert_again(self):
         """A lost response must not silence later mail. The hourly limit still applies."""
         self.both(5)

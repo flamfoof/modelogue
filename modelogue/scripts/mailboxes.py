@@ -16,6 +16,47 @@ def setup(db):
     db.execute("""CREATE TABLE IF NOT EXISTS hidden_mail (
         address TEXT COLLATE NOCASE, message_id INTEGER, root_id INTEGER,
         PRIMARY KEY(address, message_id)) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE IF NOT EXISTS renames (
+        old TEXT PRIMARY KEY COLLATE NOCASE, new TEXT NOT NULL COLLATE NOCASE)""")
+
+
+def current(db, name):
+    """Follow renames to the name a session uses now."""
+    while row := db.execute("SELECT new FROM renames WHERE old=?", (name,)).fetchone():
+        name = row[0]
+    return name
+
+
+def check_renamed(db, me):
+    if (now := current(db, me)) != me:
+        raise ValueError(f"{me} is now {now}. Use that name. If an MCP entry still has the old one, run guided setup "
+                         "again with the new session name")
+
+
+def rename(db, me, new):
+    """Move unread mail to a new name and forward later mail. Renaming back undoes it."""
+    client = me.split(" | ")[0].lower()
+    if "|" not in me or "|" not in new or new.split(" | ")[0].lower() != client or new.lower() == me.lower():
+        raise ValueError("Choose a different session name for the same client")
+    returning = current(db, new).lower() == me.lower()
+    if not returning:
+        # Reading alone leaves no mail behind, and a chat often tries its new name first.
+        if db.execute("""SELECT 1 FROM messages WHERE sender=:new COLLATE NOCASE OR recipient=:new
+                UNION ALL SELECT 1 FROM group_mail WHERE member=:new
+                UNION ALL SELECT 1 FROM renames WHERE :new IN (old, new) LIMIT 1""", dict(new=new)).fetchone():
+            raise ValueError(f"{new} is already in use. Choose a name without mail")
+    db.execute("DELETE FROM renames WHERE old=?", (new,))
+    db.execute("INSERT INTO renames VALUES (?, ?)", (me, new))
+    visible = "NOT IN (SELECT message_id FROM hidden_mail WHERE address=?)"
+    moved = db.execute(f"UPDATE messages SET recipient=? WHERE recipient=? AND handled_by IS NULL AND id {visible}",
+                       (new, me, me)).rowcount
+    moved += db.execute(f"""UPDATE OR IGNORE group_mail SET member=? WHERE member=? AND handled=0
+        AND message_id {visible}""", (new, me, me)).rowcount
+    db.execute("INSERT OR REPLACE INTO mailbox_state VALUES (?, 'archived')", (me,))
+    db.execute("DELETE FROM mailbox_state WHERE address=?", (new,))
+    db.execute("INSERT OR IGNORE INTO sessions VALUES (?, CURRENT_TIMESTAMP, 0)", (new,))
+    return dict(address=new, renamed_from=me, moved=moved)
+
 
 
 def members(db, mid):
@@ -36,6 +77,7 @@ def check_available(db, address, root=None):
 
 def group_post(db, args, group, root=None):
     validate(group)
+    group = list({name.lower(): name for name in (current(db, name) for name in group)}.values())
     mid = db.execute("""INSERT INTO messages(sender,recipient,body,reply_to)
         VALUES (?, '', ?, ?)""", (args.me, args.body, getattr(args, "id", None))).lastrowid
     root = root or mid

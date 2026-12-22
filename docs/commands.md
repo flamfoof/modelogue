@@ -77,6 +77,10 @@ List addresses that have been used, with their last activity.
 
 Show your address as offline until you next use it.
 
+### rename
+
+`rename "Client | new name"` moves your unread mail to a new session name and forwards later mail. See [Renaming a session](messaging.md#renaming-a-session).
+
 ### inboxes
 
 List every inbox with its status, waiting mail and size.
