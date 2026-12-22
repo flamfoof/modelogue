@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as home:
     assert "Expected" in call("Bad | ", "inbox", ok=False)
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(lambda i: call(sender, "send", "Gemini", str(i)), range(12)))
-    assert {m["body"] for m in call("Gemini | QA", "inbox")} == set(map(str, range(12)))
+    assert {m["body"] for m in call("Gemini | QA", "inbox", "--limit", "12")} == set(map(str, range(12)))
 
     # Presence tracks successful callers, never recipients or failed commands.
     call("Ghost | failed", "ack", "1", ok=False)
@@ -108,37 +108,42 @@ with tempfile.TemporaryDirectory() as home:
     sibling_direct = queue(peer, sibling, "Sibling only")
     sibling_sent = queue(sibling, peer, "Sent by sibling")
     outgoing = queue(me, "Vega", "Shared, claimed by peer")
-    assert stolen in history(me)
+    def full_history(viewer, *args):
+        return history(viewer, "--limit", "100", *args)
+
+    assert stolen in full_history(me)
     call("nova | ONE", "ack", str(mine))
     call(sibling, "ack", str(stolen))
-    assert outgoing in history(peer)
+    assert outgoing in full_history(peer)
     call(claimer, "ack", str(outgoing))
 
     before = call(me, "inbox")
     assert [m["id"] for m in before] == [direct, shared]
-    assert history(me) == [sent, direct, shared, mine, outgoing]
-    assert history("nova | ONE") == [sent, direct, shared, mine, outgoing]
-    assert history(sibling) == [shared, stolen, sibling_direct, sibling_sent]
-    assert history(claimer) == [outgoing]
-    assert outgoing not in history(peer)
-    assert stolen in history(peer)
+    assert full_history(me) == [sent, direct, shared, mine, outgoing]
+    assert full_history("nova | ONE") == [sent, direct, shared, mine, outgoing]
+    assert full_history(sibling) == [shared, stolen, sibling_direct, sibling_sent]
+    assert full_history(claimer) == [outgoing]
+    assert outgoing not in full_history(peer)
+    assert stolen in full_history(peer)
 
-    assert history(me, "--with", peer) == [sent, direct, shared, mine]
-    assert history(me, "--with", "VEGA|A") == [sent, direct, shared, mine]
-    assert history(me, "--with", "Vega") == [outgoing]
-    assert history(me, "--with", claimer) == [outgoing]
-    assert history(me, "--with", "vega | B") == [outgoing]
-    assert history(me, "--with", sibling) == []
+    assert full_history(me, "--with", peer) == [sent, direct, shared, mine]
+    assert full_history(me, "--with", "VEGA|A") == [sent, direct, shared, mine]
+    assert full_history(me, "--with", "Vega") == [outgoing]
+    assert full_history(me, "--with", claimer) == [outgoing]
+    assert full_history(me, "--with", "vega | B") == [outgoing]
+    assert full_history(me, "--with", sibling) == []
     assert call(me, "inbox") == before
     call(me, "ack", str(direct))
-    assert direct in history(me)
+    assert direct in full_history(me)
 
     # Pages hold the newest matches, displayed oldest-first.
     writer, reader = "Pager | writer", "Pager | reader"
     old = queue(writer, "Archive | old", "Older than one page")
     with ThreadPoolExecutor(4) as pool:
         ids = sorted(pool.map(lambda i: queue(writer, reader, str(i)), range(25)))
-    assert history(reader) == ids[-20:]
+    assert history(reader) == ids[-3:]
+    assert [m["id"] for m in call(reader, "inbox")] == ids[:3]
+    assert history(reader, "--limit", "20") == ids[-20:]
     assert history(reader, "--limit", "1") == ids[-1:]
     assert history(reader, "--limit", "100") == ids
     assert history(reader, "--before", str(ids[10]), "--limit", "4") == ids[6:10]
@@ -191,9 +196,9 @@ with tempfile.TemporaryDirectory() as home:
     batch = [queue(source, fresh, "Batch") for source in (ana, ben, ana, ben, ana)]
     for action in ("inbox", "history"):
         assert seen(fresh, action, "--new", "--limit", "2") == batch[:2]
-        assert seen(fresh, action, "--after", "0") == batch
+        assert seen(fresh, action, "--after", "0", "--limit", "5") == batch
         assert seen("orla | ONE", action, "--after", str(batch[0]), "--limit", "2") == batch[1:3]
-        assert seen(fresh, action) == batch
+        assert seen(fresh, action, "--limit", "5") == batch
         assert seen("orla | ONE", action, "--new", "--limit", "2") == batch[2:4]
         assert seen(fresh, action, "--new") == batch[4:]
         assert seen(fresh, action, "--new") == seen(fresh, action, "--after", str(batch[-1])) == []
@@ -238,7 +243,7 @@ with tempfile.TemporaryDirectory() as home:
     assert history(ana, "--with", fresh, "--after", str(newer)) == []
     assert history(ana, "--with", fresh, "--new") == [delayed]
     assert history(ana, "--with", fresh, "--new") == []
-    assert history(ana, "--with", "Orla", "--new")[-1] == delayed
+    assert full_history(ana, "--with", "Orla", "--new")[-1] == delayed
     assert history(ana, "--with", "Orla", "--new") == []
 
     # --wait blocks until matching mail or timeout, and never claims.

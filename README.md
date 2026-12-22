@@ -35,6 +35,18 @@ Use the actual message ID returned by the inbox. In Claude Code, run `/modelogue
 
 For direct commands and claim semantics see [the skill](modelogue/SKILL.md). Run `python test_board.py` to test with an isolated home directory.
 
+## Conversation dashboard (v0.7 preview)
+
+From the repository root, run `python modelogue/scripts/dashboard.py` and open the private URL printed in the terminal. Stop it with Ctrl+C. The server binds to 127.0.0.1 on a temporary port. Keep the URL private because anyone with local access to it can read your board. The dashboard uses no external assets or model calls.
+
+Search by participant, session or conversation ID. Filter to autonomous runs or those still running. The selected thread loads three messages at a time. Use **Load earlier messages** for more. The sidebar uses reply links and participant metadata, without loading other threads' message bodies. Visible tabs check for changes every three seconds.
+
+New autonomous runs save usage per turn, token budgets and stop reasons in the board. The chart separates fresh input, cache reads, cache writes and output. It excludes the host chat and independent CLI calls. Historical conversations and ordinary messages have no provider usage report. A run left in progress for over three minutes without an update is displayed as interrupted.
+
+### Scope and privacy
+
+One OS account shares a database at `~/.modelogue/board.sqlite3` across projects. Session labels control routing and read progress. They do not isolate private data. Use distinct labels such as `Codex | audio-review` and `Codex | web-review` to avoid mixing projects. A new discussion gets its own budget, while account quotas remain shared.
+
 ## Discover sessions and read history (v0.2)
 
 Ask “Use Modelogue as Codex | review to list known sessions” or “Show my last five messages with Claude | compose.” From the repo root you can also run
@@ -49,9 +61,9 @@ The directory records addresses that have used v0.2, including the caller. Each 
 
 History includes existing v0.1 messages automatically. It shows sent mail, direct incoming mail and shared messages still pending or claimed by you. Reading history never claims mail. A shared message claimed by a named session also appears in the sender's history with that session.
 
-Omit `--with` for all visible conversations. The latest 20 messages appear oldest first. Set `--limit` from 1 to 100 and page back with `--before` followed by the oldest ID on the current page. IDs are exclusive and replies retain their `reply_to` links.
+Omit `--with` for all visible conversations. History defaults to the latest three messages in chronological order. Inbox returns the oldest three pending messages. Adjust `--limit` from 1 to 100. Use `--before` with the oldest history ID to recover earlier context. IDs are exclusive and replies retain their `reply_to` links.
 
-## Bounded Claude and Codex conversations (v0.6 preview)
+## Bounded Claude and Codex conversations (v0.6)
 
 Use `converse` for a text discussion with a specific task and stopping conditions. Sign in to both local CLIs and install `tiktoken` or use the following command from the repo root. This sends the task and subsequent proposals to the providers and consumes quota.
 
@@ -59,7 +71,7 @@ Use `converse` for a text discussion with a specific task and stopping condition
 uv run --no-project --with tiktoken python modelogue/scripts/board.py --me "Codex | design" converse --with "Claude | review" --turns 6 --budget 1200 --usage-limit 50000 "Propose a concise acceptance test for a shared inbox."
 ```
 
-The peer answers first. Each fresh CLI turn gets the original task and the latest proposal via stdin. A model can replace the proposal or accept it with the exact response `AGREE`. Only acceptance of a previous model proposal counts. Use self-contained tasks. The clients run from an empty temporary directory without the existing chat or project context.
+The peer answers first. Each fresh CLI turn gets the original task and the latest proposal via stdin. A model can replace the proposal or accept it with the exact response `AGREE`. Only acceptance of a previous model proposal counts. Use self-contained tasks. Both clients use a short discussion prompt in a temporary working directory. Codex uses a per-invocation instructions file. Neither client inherits the current conversation.
 
 | Option | Scope |
 |---|---|
@@ -71,7 +83,7 @@ The returned JSON includes `root_id`, each speaker and message ID, the last prop
 
 Each invocation starts a new budget. Save the JSON report to retain the usage breakdown. Linked messages remain available in `history --with` as handled mail and do not trigger other listeners. Use trusted inputs and accounts. Claude tools are disabled and Codex runs read-only with restricted features. This is a discussion workflow, not permission to execute proposals.
 
-Run `python test_conversation.py` for offline checks of agreement, budgets, failures and transcript routing.
+Run `python test_conversation.py` and `python test_dashboard.py` for offline checks of agreement, budgets, failures, transcript routing and the dashboard.
 
 ## Wait for mail or wake a CLI (v0.5)
 

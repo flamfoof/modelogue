@@ -87,6 +87,7 @@ def run(db, args):
         body TEXT NOT NULL, reply_to INTEGER REFERENCES messages(id), handled_by TEXT
     )""")
     db.execute("CREATE INDEX IF NOT EXISTS inbox ON messages(recipient, handled_by, id)")
+    db.execute("CREATE INDEX IF NOT EXISTS replies ON messages(reply_to)")
     db.execute("CREATE INDEX IF NOT EXISTS sent ON messages(sender COLLATE NOCASE, id)")
     db.execute("""CREATE TABLE IF NOT EXISTS sessions (
         address TEXT PRIMARY KEY COLLATE NOCASE, last_seen_utc TEXT NOT NULL,
@@ -176,7 +177,7 @@ def main():
         page.add_argument("--after", type=cursor_id, help="Read forward after ID without saving progress")
         if command is past:
             page.add_argument("--before", type=message_id, help="Only IDs below this message ID")
-        command.add_argument("--limit", type=int, default=20, help="Page size (1-100, default 20)")
+        command.add_argument("--limit", type=int, default=3, help="Page size (1-100, default 3)")
         command.add_argument("--compact", action="store_true", help="JSON rows with one header, no timestamps")
     send = actions.add_parser("send")
     send.add_argument("to", type=address)

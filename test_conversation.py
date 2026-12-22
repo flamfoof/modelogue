@@ -35,7 +35,7 @@ class ConversationTest(unittest.TestCase):
                 raise AssertionError("Unexpected extra model call")
             if isinstance(answer, Exception):
                 raise answer
-            return answer, usage
+            return answer, dict(input=usage, cache_read=0, cache_write=0, output=0) if usage else None
 
         report = conversation.converse(self.db, args, encoding, board.run, ask)
         rows = [tuple(row) for row in self.db.execute(
@@ -58,6 +58,10 @@ class ConversationTest(unittest.TestCase):
             (ME, PEER, TASK), (PEER, ME, "one"), (ME, PEER, "two"), (PEER, ME, "AGREE")])
         self.assertEqual([row[4] for row in rows], [None] + [row[0] for row in rows[:-1]])
         self.assertEqual([row[5] for row in rows], [PEER, ME, PEER, ME])
+        saved = json.loads(self.db.execute("SELECT report FROM conversation_runs").fetchone()[0])
+        self.assertEqual(saved["stop"], "agreed")
+        self.assertEqual(saved["turns"], report["turns"])
+        self.assertNotIn("answer", saved)
 
     def test_first_agree_is_not_agreement(self):
         report, calls, _ = self.converse("AGREE", turns=1)
@@ -117,13 +121,16 @@ class ConversationTest(unittest.TestCase):
                 stdout.write(json.dumps(dict(result="answer", usage=usage)).encode())
             else:
                 usage["cached_input_tokens"] = 7
+                usage["cache_write_input_tokens"] = 1
                 stdout.write(b'{"type":"item.completed","item":{"type":"agent_message","text":"AGREE"}}\n')
                 stdout.write(json.dumps(dict(type="turn.completed", usage=usage)).encode())
             return SimpleNamespace(returncode=0)
 
         with patch.object(conversation.subprocess, "run", fake_client):
-            self.assertEqual(conversation.ask(PEER, task, None, 15), ("answer", 25))
-            self.assertEqual(conversation.ask(ME, task, "answer", 10), ("AGREE", 14))
+            self.assertEqual(conversation.ask(PEER, task, None, 15),
+                             ("answer", dict(input=11, cache_read=7, cache_write=4, output=3)))
+            self.assertEqual(conversation.ask(ME, task, "answer", 10),
+                             ("AGREE", dict(input=3, cache_read=7, cache_write=1, output=3)))
 
     def test_usage_threshold_stops_before_next_call(self):
         for limit in (50, 60):
