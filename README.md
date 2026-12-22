@@ -118,7 +118,8 @@ Last checked in December 2026 with Claude Code 2.1.355, Codex CLI 0.179.0 and Py
 | Codex CLI on Windows | Live mail exchange through MCP, setup, and discussions |
 | Codex desktop app | MCP server not tested |
 | Gemini CLI | Not tested with a live session. Install by hand. |
-| macOS and Linux | Not tested |
+| Linux | Automated tests pass. Not tested with a live assistant. |
+| macOS | Not tested. It may work, because it shares most of its code with Linux. |
 
 ## Documentation
 
