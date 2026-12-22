@@ -128,15 +128,10 @@ class SetupTest(unittest.TestCase):
 
     def test_address_changes_only_on_request(self):
         self.run_setup("--apply", "--session", "first")
-        path = self.root / "codex/stub.json"
-        data = json.loads(path.read_text())
-        data["modelogue"]["args"] += ["--discuss-turns", "2"]
-        path.write_text(json.dumps(data))
         self.run_setup("--apply")
         self.assertEqual(self.entries()["codex"], "Codex | first")
         self.run_setup("--apply", "--session", "second")
         self.assertEqual(self.entries(), {"claude": "Claude | second", "codex": "Codex | second"})
-        self.assertEqual(json.loads(path.read_text())["modelogue"]["args"][-2:], ["--discuss-turns", "2"])
 
     def test_failed_address_change_restores_the_entry(self):
         self.run_setup("--apply", "--session", "first")
@@ -152,14 +147,90 @@ class SetupTest(unittest.TestCase):
             self.assertIn("add failed", self.run_setup("--apply", "--session", "second", "--client", "codex", code=1))
         self.assertEqual(self.entries()["codex"], "Codex | first")
 
-    def test_custom_environment_is_not_dropped(self):
-        self.run_setup("--apply", "--session", "first")
-        path = self.root / "codex/stub.json"
+    def edit_entries(self, change):
+        """Customize both entries as a user would."""
+        codex, claude = self.root / "codex/stub.json", self.root / "claude/.claude.json"
+        data = json.loads(codex.read_text())
+        change(data["modelogue"])
+        codex.write_text(json.dumps(data))
+        data = json.loads(claude.read_text())
+        for project in data["projects"].values():
+            change(project["mcpServers"]["modelogue"])
+        claude.write_text(json.dumps(data))
+
+    def test_customized_entries_are_never_rewritten(self):
+        def pinned(entry):
+            entry["args"][:0] = ["--with", "mcp>=1.28,<3"]
+
+        for change in (pinned, lambda entry: entry["args"].extend(["--discuss-turns", "2"]),
+                       lambda entry: entry.update(env={"KEEP": "1"}), lambda entry: entry.update(timeout=9),
+                       lambda entry: entry.update(tool_timeout_sec=9)):
+            self.run_setup("--apply", "--session", "first")
+            self.edit_entries(change)
+            before = self.snapshot()
+            self.assertEqual(self.run_setup("--apply", "--session", "second").count("left alone"), 2)
+            self.assertEqual(self.snapshot(), before)
+            self.run_setup("--undo", "--apply")
+            self.assertEqual(self.entries(), {})
+
+    @unittest.skipUnless(os.name == "nt", "Batch files only exist on Windows")
+    def test_batch_clients_refuse_unsafe_paths(self):
+        for unsafe in ("C:\\R&D\\mcp_server.py", "C:\\100%\\mcp_server.py", "mcp<3"):
+            with patch.object(guided_setup, "launcher", lambda: [sys.executable, unsafe]):
+                self.assertIn("batch file", self.run_setup("--apply", code=1))
+        self.assertEqual(self.entries(), {})
+
+    def test_entries_in_other_claude_scopes_are_respected(self):
+        entry = dict(command="uv", args=["python", str(guided_setup.SERVER), "--me", "Claude | compose"])
+        shared = self.project / ".mcp.json"
+        user = self.root / "claude/.claude.json"
+        for path in (shared, user):
+            path.write_text(json.dumps(dict(mcpServers=dict(modelogue=entry))))
+            output = self.run_setup("--apply", "--client", "claude")
+            self.assertIn("Claude | compose", output)
+            self.assertIn("left alone", output)
+            self.assertEqual(self.entries(), {})
+            if path == shared:
+                path.unlink()
+        self.assertIn("overrides", self.run_setup("--apply", "--client", "claude", "--session", "here"))
+        self.assertEqual(self.entries(), {"claude": "Claude | here"})
+
+    def test_finds_the_entry_among_duplicate_project_keys(self):
+        self.run_setup("--apply", "--client", "claude")
+        path = self.root / "claude/.claude.json"
         data = json.loads(path.read_text())
-        data["modelogue"]["env"] = {"KEEP": "1"}
+        data["projects"] = {str(self.project) + os.sep: {}, **data["projects"]}
         path.write_text(json.dumps(data))
-        self.assertIn("left alone", self.run_setup("--apply", "--session", "second"))
-        self.assertEqual(self.entries()["codex"], "Codex | first")
+        self.assertIn("Nothing to change", self.run_setup("--apply", "--client", "claude"))
+
+    def test_shared_skill_folder_and_repeated_client(self):
+        shared = self.root / "claude/skills"
+        shared.mkdir()
+        (self.root / "home/.agents").mkdir()
+        with patch.object(guided_setup.Codex, "skill", staticmethod(lambda: shared / "modelogue")):
+            self.run_setup("--apply", "--client", "claude", "--client", "claude", "--client", "codex")
+            self.assertEqual(len(self.entries()), 2)
+            self.run_setup("--undo", "--apply")
+            self.assertEqual(self.entries(), {})
+
+    def test_session_settings_are_reported_over_client_settings(self):
+        self.catalog("sol", "terra")
+        self.settings.parent.mkdir()
+        self.settings.write_text('{"Codex | demo": {"model": "terra"}}')
+        output = self.run_setup("--apply", "--client", "codex", "--session", "demo", "--model", "codex=sol")
+        self.assertIn("Codex | demo has its own setting", output)
+        self.assertIn("model terra", output)
+
+    def test_non_latin_project_folder(self):
+        project = self.root / "\u043f\u0440\u043e\u0435\u043a\u0442"
+        project.mkdir()
+        result = subprocess.run([sys.executable, guided_setup.__file__, "--project", str(project), "--undo"],
+                                stdin=subprocess.DEVNULL, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = subprocess.run([sys.executable, guided_setup.__file__, "--project", str(project), "--client", "claude"],
+                                stdin=subprocess.DEVNULL, capture_output=True,
+                                env=dict(os.environ, PATH=os.environ["PATH"] + os.pathsep + self.uv()))
+        self.assertIn(project.name, result.stdout.decode("utf-8"))
 
     def test_subfolders_use_the_git_root(self):
         (self.project / ".git").mkdir()

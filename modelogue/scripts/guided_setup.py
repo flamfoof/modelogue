@@ -51,16 +51,32 @@ class Claude:
         return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "skills/modelogue"
 
     @staticmethod
+    def read(path):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+
+    @staticmethod
+    def settings():
+        return Claude.read(Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json")
+
+    @staticmethod
     def registered(project):
         # claude mcp get starts the server to report its health. Reading the file does not.
-        path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
-        try:
-            projects = json.loads(path.read_text(encoding="utf-8")).get("projects", {})
-        except FileNotFoundError:
-            return None
-        for name, options in projects.items():
-            if Path(name) == project:
-                return (options.get("mcpServers") or {}).get("modelogue")
+        for name, options in Claude.settings().get("projects", {}).items():
+            # One folder can appear twice with different separators.
+            if Path(name) == project and (options.get("mcpServers") or {}).get("modelogue"):
+                return options["mcpServers"]["modelogue"]
+        return None
+
+    @staticmethod
+    def elsewhere(project):
+        """Find an entry in a wider scope, which a project entry would override."""
+        for place, data in ((".mcp.json", Claude.read(project / ".mcp.json")), ("user settings", Claude.settings())):
+            entry = (data.get("mcpServers") or {}).get("modelogue")
+            if entry:
+                return entry, place
         return None
 
     @staticmethod
@@ -88,7 +104,13 @@ class Codex:
                 return None
             # codex mcp add overwrites silently, so an unreadable entry must stop here.
             raise ValueError(f"Cannot read Codex MCP settings: {result.stderr.strip()}")
-        return json.loads(result.stdout)["transport"]
+        entry = json.loads(result.stdout)
+        settings = {key: value for key, value in entry.items() if key not in ("name", "enabled", "transport")}
+        return settings | entry["transport"] | {"disabled": entry.get("enabled") is False}
+
+    @staticmethod
+    def elsewhere(project):
+        return None
 
     @staticmethod
     def add(project, command):
@@ -110,6 +132,22 @@ def address_of(entry):
     return None
 
 
+def customized(entry):
+    """True unless setup would write exactly this entry, so nothing is lost by replacing it."""
+    extra = any(value for key, value in entry.items() if key not in ("type", "command", "args"))
+    return extra or [entry.get("command"), *entry["args"]] != [*launcher(), "--me", address_of(entry)]
+
+
+def check_arguments(client, command):
+    """Batch files reparse their arguments, so cmd.exe would act on these characters."""
+    if (shutil.which(client) or "").lower().endswith((".cmd", ".bat")):
+        for part in command:
+            quoted = " " in part or "\t" in part
+            if re.search(r'[%"]', part) or (not quoted and re.search(r"[&|<>^]", part)):
+                raise ValueError(f"{client} is installed as a batch file, which cannot receive {part!r} safely. "
+                                 "Move the checkout to a path without special characters.")
+
+
 def is_link(path):
     try:
         return bool(os.readlink(path))
@@ -118,6 +156,8 @@ def is_link(path):
 
 
 def link(path):
+    if path.exists():
+        return  # Clients can share one skills folder.
     path.parent.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         import _winapi
@@ -127,6 +167,8 @@ def link(path):
 
 
 def unlink(path):
+    if not os.path.lexists(path):
+        return
     os.rmdir(path) if os.name == "nt" else path.unlink()
 
 
@@ -144,9 +186,18 @@ def plan_skill(client, undo):
 def plan_server(client, project, address, explicit, undo):
     entry = client.registered(project)
     if entry is None:
-        command = None if undo else [*launcher(), "--me", address]
-        return ("ok" if undo else "change", f"MCP server as {address} for {client.scope}" if not undo
-                else "MCP server not registered", lambda: client.add(project, command))
+        if undo:
+            return "ok", "MCP server not registered", None
+        text = f"MCP server as {address} for {client.scope}"
+        wider = client.elsewhere(project)
+        if wider:
+            current = address_of(wider[0]) or "another server"
+            if not explicit:
+                return "skip", f"MCP entry in {wider[1]} already runs {current}, left alone", None
+            text += f". This overrides {current} in {wider[1]}"
+        command = [*launcher(), "--me", address]
+        check_arguments(client.label.lower(), command)
+        return "change", text, lambda: client.add(project, command)
     current = address_of(entry)
     if current is None:
         return "skip", "existing MCP entry named modelogue runs something else, left alone", None
@@ -154,25 +205,26 @@ def plan_server(client, project, address, explicit, undo):
         return "change", f"MCP server as {current} for {client.scope}", lambda: client.remove(project)
     if current.lower() == address.lower() or not explicit:
         return "ok", f"MCP server as {current} for {client.scope}", None
-    if entry.get("env") or entry.get("cwd"):
-        return "skip", f"MCP entry for {current} has custom settings, left alone. Edit its --me yourself.", None
-    args = list(entry["args"])
-    args[args.index("--me") + 1] = address
+    if customized(entry):
+        return "skip", (f"MCP entry for {current} has custom settings, left alone. Edit its --me yourself, "
+                        "or run --undo first to replace it"), None
+    command = [*launcher(), "--me", address]
+    check_arguments(client.label.lower(), command)
 
     def replace():
         client.remove(project)
         try:
-            client.add(project, [entry["command"], *args])
+            client.add(project, command)
         except (ValueError, OSError, subprocess.SubprocessError):
-            client.add(project, [entry["command"], *entry["args"]])
+            client.add(project, [*command[:-1], current])
             raise
 
     return "change", f"MCP server address from {current} to {address} for {client.scope}", replace
 
 
-def describe_models(name, path, listing):
+def describe_models(name, path, listing, address):
     """Report settings and stale pins. Never start a client to refresh the list."""
-    settings = model_settings.resolve(model_settings.load(path), CLIENTS[name].label)
+    settings = model_settings.resolve(model_settings.load(path), address)
     lines = [f"model {settings['model'] or 'client default'}, effort {settings['effort'] or 'client default'}"]
     try:
         available = model_settings.catalog(name)
@@ -255,7 +307,7 @@ def setup(args, ask):
     # Claude Code files project settings under the git root.
     project = next((folder for folder in (project, *project.parents) if (folder / ".git").exists()), project)
     models, efforts = pairs(args.model, "--model"), pairs(args.effort, "--effort")
-    names = args.client or list(CLIENTS)
+    names = list(dict.fromkeys(args.client or CLIENTS))
     found = [name for name in names if shutil.which(name)]
     for name in names:
         if name not in found:
@@ -278,7 +330,7 @@ def setup(args, ask):
     if prompting:
         for name in found:
             client = CLIENTS[name].label
-            print(f"{client}: " + "\n  ".join(describe_models(name, path, True)))
+            print(f"{client}: " + "\n  ".join(describe_models(name, path, True, f"{client} | {label}")))
             for choices, kind in ((models, "model"), (efforts, "effort")):
                 extra = ", or default to follow the client" if kind == "model" else ""
                 answer = "" if name in choices else ask(f"{client} {kind} for discussions [Enter keeps it{extra}]: ")
@@ -286,10 +338,12 @@ def setup(args, ask):
                     choices[name] = answer.strip()
 
     # Validate every choice before the first change.
-    steps, commands = [], {}
+    steps, addresses = [], {}
     for name in found:
         client = CLIENTS[name]
         address = f"{client.label} | {label.strip()}"
+        entry = None if explicit else client.registered(project)
+        addresses[name] = entry and address_of(entry) or address
         steps.append((client.label, *plan_skill(client, args.undo)))
         steps.append((client.label, *plan_server(client, project, address, explicit, args.undo)))
         if not args.undo and (name in models or name in efforts):
@@ -297,6 +351,8 @@ def setup(args, ask):
             chosen = model_settings.choose(path, client.label, *wanted)[name]
             same = chosen == model_settings.load(path).get(name)
             text = f"discussion model {chosen['model'] or 'client default'}, effort {chosen['effort'] or 'client default'}"
+            if addresses[name].lower() in model_settings.load(path):
+                text += f". {addresses[name]} has its own setting, which takes priority"
             steps.append((client.label, "ok" if same else "change", text, lambda c=client, w=wanted:
                           model_settings.save(path, model_settings.choose(path, c.label, *w))))
     verbs = {"ok": "nothing to remove" if args.undo else "ready", "skip": "skip",
@@ -305,7 +361,7 @@ def setup(args, ask):
         print(f"{client}: [{verbs[state]}] {text}")
     if not args.undo and not prompting:
         for name in found:
-            print(f"{CLIENTS[name].label}: discussions use " + "\n  ".join(describe_models(name, path, args.models)))
+            print(f"{CLIENTS[name].label}: discussions use " + "\n  ".join(describe_models(name, path, args.models, addresses[name])))
     changes = [step for step in steps if step[1] == "change"]
     if not changes:
         print("Nothing to change.")
@@ -352,5 +408,7 @@ def main(argv=None, ask=None):
 
 
 if __name__ == "__main__":
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")  # Project names can fall outside the system code page.
     # NUL reports itself as a terminal on Windows, so require one for output as well.
     raise SystemExit(main(ask=input if sys.stdin.isatty() and sys.stdout.isatty() else None))

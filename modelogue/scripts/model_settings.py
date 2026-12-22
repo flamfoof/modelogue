@@ -155,6 +155,8 @@ def save(path, profiles):
 
 
 def initialize(path, address, selection, effort):
+    if selection == "default":
+        raise ValueError("Choose a visible model ID from models --list")
     profiles = choose(path, address, selection, effort)
     save(path, profiles)
     return profiles[address.lower()]

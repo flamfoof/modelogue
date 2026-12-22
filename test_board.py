@@ -77,6 +77,7 @@ with tempfile.TemporaryDirectory() as home:
         config = folder / ".modelogue/models.json"
         previous = config.read_bytes()
         call("Claude", "models", "--init", ok=False)
+        call("Claude", "models", "--init", "default", ok=False)
         call("Codex", "models", "--init", "private", ok=False)
         call("Codex", "models", "--init", "sol", "--effort", "high", ok=False)
         assert config.read_bytes() == previous

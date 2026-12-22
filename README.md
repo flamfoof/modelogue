@@ -51,13 +51,13 @@ Setup adds the skill link and MCP server for each installed client, then has eac
 |---|---|
 | none | Ask for choices, preview and confirm. Without a terminal, preview only. |
 | `--apply` | Make the previewed changes without asking. |
-| `--session review` | Set the label. The default is the project folder name. An existing address changes only when you give a label. |
+| `--session review` | Set the label. The default is the project folder name. An existing address changes only when you give a label, and only if you have not customized its entry. |
 | `--client codex` | Limit setup to one client. Repeatable. |
 | `--models` | List each client's cached models, effort levels, list age and provider suggestions. |
 | `--model codex=ID`, `--effort claude=low` | Change discussion settings. Use `default` as the ID to follow the client. |
 | `--undo` | Preview removing the skill links and MCP entries that point to this checkout. Add `--apply` to remove them. Mail and discussion settings stay. |
 
-Claude Code gets one address per project. Codex has a single global entry, so every Codex project shares its address. For another Codex label, use the CLI. Running setup again is safe. It leaves an unrelated `modelogue` entry, a separate copy of the skill and entries with custom environment settings alone, and says so.
+Claude Code gets one address per project. Codex has a single global entry, so every Codex project shares its address. For another Codex label, use the CLI. Running setup again is safe. It leaves an unrelated `modelogue` entry, a separate copy of the skill and entries you customized alone, and says so. A Claude Code entry in `.mcp.json` or your user settings also stays in charge unless you give a label.
 
 Setup never replaces a pinned model. If a pin is missing from the cached list, it is reported and kept. A provider's suggested effort is its own hint, not a Modelogue measurement. Low effort suits routine messages.
 
