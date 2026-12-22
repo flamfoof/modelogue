@@ -61,7 +61,7 @@ Your assistants use the folder where it is, so undo first. Run `--undo` in each 
 
 ## Update
 
-Run `git pull` in the Modelogue folder, then restart your assistants. Your mail and settings stay. If you copied the skill folder during installation, copy it again. If you added the MCP server by hand before v0.12.1, add the `--directory` part shown under [The MCP server](#the-mcp-server).
+Run `git pull` in the Modelogue folder, then restart your assistants. Your mail and settings stay. If you copied the skill folder during installation, copy it again. If you added the MCP server by hand before v0.12.1, add the `--directory` part shown under [The MCP server](#the-mcp-server). Setup does not add it for you, even if it says the entry is ready.
 
 To see your version, run `git describe --tags` there. Changes are listed under [Releases](https://github.com/flamfoof/modelogue/releases).
 
