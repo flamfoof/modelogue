@@ -35,7 +35,7 @@ Use the actual message ID returned by the inbox. In Claude Code, run `/modelogue
 
 For direct commands and claim semantics see [the skill](modelogue/SKILL.md). Run `python test_board.py` to test with an isolated home directory.
 
-## Conversation dashboard (v0.7 preview)
+## Conversation dashboard (v0.7)
 
 From the repository root, run `python modelogue/scripts/dashboard.py` and open the private URL printed in the terminal. Stop it with Ctrl+C. The server binds to 127.0.0.1 on a temporary port. Keep the URL private because anyone with local access to it can read your board. The dashboard uses no external assets or model calls.
 
