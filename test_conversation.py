@@ -32,6 +32,8 @@ class ConversationTest(unittest.TestCase):
         def ask(address, task, proposal, remaining, history=None, *, turn):
             calls.append((address, task, proposal, remaining))
             answer = next(replies, None)
+            if callable(answer):
+                answer = answer()
             if answer is None:
                 raise AssertionError("Unexpected extra model call")
             if isinstance(answer, Exception):
@@ -83,6 +85,19 @@ class ConversationTest(unittest.TestCase):
         self.assertEqual((report["stop"], [call[0] for call in calls]), ("agreed", [*names.values(), ME]))
         with self.assertRaisesRegex(ValueError, "distinct"):
             self.converse(cc=["Codex | copy", "Codex | moved"])
+
+    def test_a_rename_during_a_discussion_stops_it_before_the_next_call(self):
+        third = "Codex | third"
+        board.run(self.db, SimpleNamespace(me=third, action="sessions", new=False))
+
+        def renamed_meanwhile():
+            with self.db:
+                board.run(self.db, SimpleNamespace(me=third, action="rename", new_name="Codex | fourth", new=False))
+            return "one"
+        report, calls, rows = self.converse(renamed_meanwhile, cc=[third])
+        self.assertEqual((report["stop"], len(calls), report["usage_tokens"]), ("error", 1, 10))
+        self.assertIn("is now Codex | fourth", report["error"])
+        self.assertEqual((report["answer"], rows[-1][3]), ("one", "one"))
 
     def test_speaker_budget(self):
         report, calls, rows = self.converse("abc", "def", "gh", "xy", cc=["Codex | qa"], agent_budget=4)

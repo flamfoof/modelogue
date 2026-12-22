@@ -28,6 +28,7 @@ Unread mail moves to the new name, and mail that others send to the old name is 
 
 - The new name must belong to the same client and have no mail yet.
 - The old name stops working for anything except `history` and `sessions`, so nobody waits at an empty inbox. An [MCP server](setup.md#the-mcp-server) set up with the old name follows the rename by itself, also in chats that are already open.
+- A discussion that is running stops before its next model call. Start it again to use the new name.
 - Model settings for discussions are kept. If the new name already has its own, those stay.
 - [Alerts](#alert-an-open-chat) turn off. Turn them on again under the new name.
 - To undo a rename, rename back.

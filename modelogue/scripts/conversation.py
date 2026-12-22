@@ -166,6 +166,7 @@ def converse(db, args, encoding, run, ask=ask):
         try:
             for member in speakers:
                 mailboxes.check_available(db, member, report["root_id"])
+                mailboxes.check_renamed(db, member)
         except ValueError as error:
             report.update(stop="error", error=str(error))
             break
