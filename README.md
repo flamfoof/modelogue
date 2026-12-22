@@ -121,6 +121,8 @@ Last checked in December 2026 with Claude Code 2.1.355, Codex CLI 0.179.0 and Py
 | Linux | Automated tests pass. Not tested with a live assistant. |
 | macOS | Not tested. It may work, because it shares most of its code with Linux. |
 
+Alerts have reached open Claude Code and Codex chats on Windows. The full automatic exchange, where a question alerts one chat and the answer alerts the other, was only tested with a stand-in for Codex.
+
 ## Documentation
 
 | Page | Read it to |
