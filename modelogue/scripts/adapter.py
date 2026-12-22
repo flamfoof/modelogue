@@ -39,6 +39,7 @@ class Adapter:
         self.folder = folder or Path.home() / ".modelogue"
         self.allowance = allowance and {name: allowance[name] for name in LIMITS}
         self.lock = threading.Lock()
+        self.discussing = threading.Lock()
         self.pages = {}
 
     def perform(self, action, **options):
@@ -95,14 +96,13 @@ class Adapter:
         return result
 
     def confirm(self, receipt):
+        # Hold the lock through the save so one receipt confirms once. A failed save keeps it.
         with self.lock:
-            page = self.pages.get(receipt)
-        if page is None:
-            raise ValueError("Unknown receipt. Read again with new and without a receipt.")
-        with board.open_board(self.folder) as db:
-            board.save_progress(db, *page)
-        with self.lock:
-            self.pages.pop(receipt, None)
+            if receipt not in self.pages:
+                raise ValueError("Unknown receipt. Read again with new and without a receipt.")
+            with board.open_board(self.folder) as db:
+                board.save_progress(db, *self.pages[receipt])
+            del self.pages[receipt]
 
     def models(self, available=False):
         path = self.folder / "models.json"
@@ -117,20 +117,35 @@ class Adapter:
                          cc=[checked(board.address, name) for name in copies],
                          agent_budget=agent_budget, **request)
         board.check_discussion(args)
+        if not self.discussing.acquire(blocking=False):
+            raise ValueError("A discussion is already running")
+        try:
+            return self.run_discussion(args, request, ask)
+        finally:
+            self.discussing.release()
+
+    def run_discussion(self, args, request, ask):
+        if any(request[name] > self.allowance[name] for name in LIMITS):
+            raise ValueError(f"Request exceeds the operator's remaining limits: {self.allowance}")
         args.profiles = model_settings.load(self.folder / "models.json")
         encoding = board.load_tokenizer()
-        # Reserve the whole request and refund what a report proves unused.
-        # A crash or an unmeasured call therefore stays spent.
-        with self.lock:
-            if any(request[name] > self.allowance[name] for name in LIMITS):
-                raise ValueError(f"Request exceeds the operator's remaining limits: {self.allowance}")
-            for name in LIMITS:
-                self.allowance[name] -= request[name]
-        with board.open_board(self.folder) as db:
-            report = conversation.converse(db, args, encoding, board.run, ask)
-        with self.lock:
-            self.allowance["turns"] += turns - len(report["turns"])
-            self.allowance["budget"] += budget - report["tokens"]
-            if report["usage_complete"]:
-                self.allowance["usage_limit"] += usage_limit - report["usage_tokens"]
-        return report
+        report, launched = None, False
+
+        def tracked(*positional, **options):
+            nonlocal launched
+            launched = True
+            return ask(*positional, **options)
+
+        try:
+            with board.open_board(self.folder) as db:
+                report = conversation.converse(db, args, encoding, board.run, tracked)
+            return report
+        finally:
+            if report:
+                spent = dict(turns=len(report["turns"]), budget=report["tokens"],
+                             usage_limit=report["usage_tokens"])
+                for name in LIMITS:
+                    self.allowance[name] = max(0, self.allowance[name] - spent[name])
+            if launched and not (report and report["usage_complete"]):
+                # Unknown spending could already exceed the limit. Only a relaunch renews it.
+                self.allowance["usage_limit"] = 0

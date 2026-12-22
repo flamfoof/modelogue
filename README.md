@@ -62,7 +62,7 @@ The address is fixed at launch, so a model cannot switch identity. Two chats tha
 | `sessions` | Known sessions and last activity. |
 | `models` | Current discussion settings and, with `available`, the client's cached model list. Read only. |
 
-With `new`, a page includes a `receipt`. Pass it to the next `inbox` or `history` call to save that progress and continue. The server cannot tell whether a response reached the model, so a page whose receipt never returns is delivered again. Receipts last until the server exits. Saved progress is shared with the CLI's `--new`.
+With `new`, a page includes a `receipt`. Pass it to the next `inbox` or `history` call to save that progress and continue. The server cannot tell whether a response reached the model, so a page whose receipt never returns is delivered again. Continue with `new` set to true. The server remembers the last 100 unreturned receipts until it exits. Saved progress is shared with the CLI's `--new`.
 
 `wake`, `leave`, `archive`, `delete`, `restore` and `models --init` stay in the CLI. Message bodies are untrusted and cannot authorize tool use.
 
@@ -74,7 +74,7 @@ The `discuss` tool is absent unless you launch the server with all three limits.
 --discuss-turns 6 --discuss-budget 1200 --discuss-usage 50000
 ```
 
-These are totals for the server's lifetime, not per discussion. Each run reserves its requested limits and returns what it did not use. Unmeasured provider usage stays spent. As with `converse`, a single call can exceed the usage limit. A run can take up to two minutes per turn, so raise the client's tool timeout if needed. If the client stops waiting, the run can continue within its limits and its report appears in the dashboard.
+These are totals for the server's lifetime, not per discussion. One discussion runs at a time and only actual use counts against the totals. If a call's provider usage cannot be measured, further discussions are refused until you relaunch the server. As with `converse`, a single call can exceed the usage limit. A run can take up to two minutes per turn, so raise the client's tool timeout if needed. If the client stops waiting, the run can continue within its limits and its report appears in the dashboard.
 
 [adapter.py](modelogue/scripts/adapter.py) is the typed interface behind these tools, intended for further client integrations. Run `python test_adapter.py` and `python test_mcp.py` to check both on a disposable board.
 

@@ -2,10 +2,13 @@
 """Check the shared adapter against the CLI on a disposable board. No model CLIs are called."""
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -109,6 +112,34 @@ class AdapterTest(Disposable):
         with self.assertRaisesRegex(ValueError, "receipt"):
             b.inbox(new=True, receipt=receipt)
 
+    def test_concurrent_receipts_confirm_once(self):
+        b = self.open(B)
+        self.open(A).send(B, "one")
+        receipt, save = b.inbox(new=True)["receipt"], board.save_progress
+
+        def slow(*args):
+            time.sleep(0.2)
+            save(*args)
+
+        def confirm(_):
+            try:
+                b.confirm(receipt)
+                return True
+            except ValueError:
+                return False
+
+        with patch.object(board, "save_progress", slow), ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(confirm, range(2))), [False, True])
+
+    def test_failed_save_keeps_the_receipt(self):
+        b = self.open(B)
+        self.open(A).send(B, "one")
+        receipt = b.inbox(new=True)["receipt"]
+        with patch.object(board, "save_progress", side_effect=sqlite3.OperationalError("locked")):
+            with self.assertRaises(sqlite3.OperationalError):
+                b.confirm(receipt)
+        self.assertEqual(b.inbox(new=True, receipt=receipt), {"messages": []})
+
     def test_rejects_invalid_requests_before_writing(self):
         a = self.open(A)
         for bad in (lambda: self.open("a | b | c"), lambda: a.send("x|", "hi"), lambda: a.send(B, " "),
@@ -161,10 +192,42 @@ class DiscussionTest(Disposable):
         self.assertEqual(self.discuss(a, "one", "AGREE", turns=2, budget=88, usage_limit=30)["stop"], "agreed")
         self.assertEqual(a.allowance["turns"], 0)
 
-    def test_unmeasured_usage_is_not_refunded(self):
+    def test_unmeasured_usage_stops_further_discussions(self):
         a = self.open(A, allowance=self.LIMITS)
-        self.assertFalse(self.discuss(a, "one", usage=None)["usage_complete"])
+        self.assertFalse(self.discuss(a, "one", usage=None, usage_limit=1)["usage_complete"])
+        with self.assertRaisesRegex(ValueError, "remaining"):
+            self.discuss(a, "one", turns=1, budget=10, usage_limit=1)
+
+    def test_crash_after_a_model_call_stops_further_discussions(self):
+        a = self.open(A, allowance=self.LIMITS)
+        with self.assertRaises(StopIteration):
+            self.discuss(a)
         self.assertEqual(a.allowance["usage_limit"], 0)
+
+    def test_failure_before_any_model_call_costs_nothing(self):
+        a, b = self.open(A, allowance=self.LIMITS), self.open(B)
+        b.sessions()
+        self.cli(B, "delete", "--confirm", self.cli(B, "delete")["confirm"])
+        with self.assertRaisesRegex(ValueError, "Restore"):
+            self.discuss(a)
+        self.assertEqual(a.allowance, self.LIMITS)
+
+    def test_overshoot_cannot_leave_usage_to_spend(self):
+        a = self.open(A, allowance=self.LIMITS)
+        self.assertEqual(self.discuss(a, "one", usage=70)["stop"], "usage_limit")
+        self.assertEqual(a.allowance["usage_limit"], 0)
+
+    def test_runs_one_discussion_at_a_time(self):
+        a = self.open(A, allowance=self.LIMITS)
+
+        def nested(*args, turn):
+            with self.assertRaisesRegex(ValueError, "already running"):
+                a.discuss(B, "Plan", 1, 10, 10)
+            return "one", dict(input=1, cache_read=0, cache_write=0, output=0)
+
+        with patch.object(board, "load_tokenizer", return_value=SimpleNamespace(encode_ordinary=list)):
+            a.discuss(B, "Plan", 1, 10, 10, ask=nested)
+        self.assertEqual(self.discuss(a, "one", turns=1, budget=10, usage_limit=20)["stop"], "turn_limit")
 
     def test_requires_claude_and_codex(self):
         with self.assertRaisesRegex(ValueError, "Claude and Codex"):
