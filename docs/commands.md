@@ -10,6 +10,7 @@ Run commands from the Modelogue folder. In `project` or `directory` [scope](setu
 | `reply_to` | ID of the message this one answers, or `null` |
 | `handled_by` | Session that answered or acknowledged it, or `null` |
 | `note` | Appears after `send` when the address may contain a typing mistake |
+| `inbox` | Appears after `send` and `reply` in a separate inbox, and names it |
 | `waiting` | MCP only. Number of unhandled messages beyond this page. The command line prints it separately. |
 
 ## Board commands

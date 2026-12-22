@@ -155,12 +155,13 @@ class SetupTest(unittest.TestCase):
             self.assertIn("add failed", self.run_setup("--apply", "--session", "second", "--client", "codex", code=1))
         self.assertEqual(self.entries()["codex"], "Codex | first")
 
-    def edit_entries(self, change):
-        """Customize both entries as a user would."""
+    def edit_entries(self, change, *clients):
+        """Customize entries as a user would."""
         codex, claude = self.root / "codex/stub.json", self.root / "claude/.claude.json"
-        data = json.loads(codex.read_text())
-        change(data["modelogue"])
-        codex.write_text(json.dumps(data))
+        if "claude" not in clients:
+            data = json.loads(codex.read_text())
+            change(data["modelogue"])
+            codex.write_text(json.dumps(data))
         data = json.loads(claude.read_text())
         for project in data["projects"].values():
             change(project["mcpServers"]["modelogue"])
@@ -361,6 +362,59 @@ class SetupTest(unittest.TestCase):
         output = self.run_setup("--apply", "--scope", "project")
         self.assertEqual(output.count("--folder"), 2)
         self.assertEqual(self.commands(), before)
+
+    def test_servers_that_would_not_start_are_reported(self):
+        self.older_entries()
+        self.edit_entries(lambda entry: entry["args"].extend(["--discuss-turns", "4"]))
+        output = self.run_setup("--apply", "--scope", "project")
+        self.assertEqual(output.count("cannot start in project scope"), 2)
+        self.assertNotIn("/modelogue Ask", output)
+        # uv --directory moves the server, so a relative folder no longer means the open project.
+        self.edit_entries(lambda entry: entry.update(args=["--directory", "x", *entry["args"], "--folder", "."]))
+        self.assertEqual(self.run_setup("--apply").count("cannot start in project scope"), 2)
+
+    def test_shared_entries_that_would_not_start_are_reported(self):
+        entry = dict(command="uv", args=["python", str(guided_setup.SERVER), "--me", "Claude | compose"])
+        (self.project / ".mcp.json").write_text(json.dumps(dict(mcpServers=dict(modelogue=entry))))
+        self.assertIn("cannot start in project scope", self.run_setup("--client", "claude", "--scope", "project"))
+
+    def test_other_projects_are_named_when_they_matter(self):
+        other = self.root / "other/my project"
+        other.mkdir(parents=True)
+        self.run_setup("--apply", "--client", "claude", "--project", str(other))
+        self.assertIn("also uses Claude | my project", self.run_setup("--client", "claude"))
+        self.assertNotIn("also uses", self.run_setup("--client", "claude", "--session", "unique"))
+        self.assertNotIn("Run setup there too", self.run_setup("--client", "claude", "--scope", "project", "--apply"))
+        self.run_setup("--apply", "--client", "claude", "--scope", "global")
+        self.edit_entries(lambda entry: entry.update(args=entry["args"][:entry["args"].index("--folder")]), "claude")
+        output = self.run_setup("--apply", "--client", "claude", "--scope", "project")
+        self.assertNotIn("also uses", output)
+        self.assertIn("Run setup there too", output)
+
+    def test_worktrees_use_the_entry_of_their_repository(self):
+        git = self.project / ".git"
+        (git / "worktrees/side").mkdir(parents=True)
+        (git / "worktrees/side/commondir").write_text("../..\n")
+        side = self.root / "side"
+        side.mkdir()
+        (side / ".git").write_text(f"gitdir: {(git / 'worktrees/side').as_posix()}\n")
+        self.run_setup("--apply", "--project", str(side))
+        self.assertEqual(self.entries(), {"claude": "Claude | my project", "codex": "Codex | my project"})
+
+    def test_old_skill_copies_are_reported_for_separate_inboxes(self):
+        copy = self.root / "claude/skills/modelogue"
+        copy.mkdir(parents=True)
+        self.assertNotIn("ignores", self.run_setup("--client", "claude"))
+        self.assertIn("ignores", self.run_setup("--client", "claude", "--scope", "project"))
+
+    def test_another_python_is_not_a_custom_setting(self):
+        def launcher(python):
+            return lambda: ["uv", "run", "--project", str(guided_setup.SKILL), "--python", python, "python", str(guided_setup.SERVER)]
+        with patch.object(guided_setup, "launcher", launcher(os.path.abspath("old"))):
+            self.run_setup("--apply", "--client", "claude", "--session", "first")
+        with patch.object(guided_setup, "launcher", launcher(os.path.abspath("new"))):
+            self.run_setup("--apply", "--client", "claude", "--session", "second")
+        self.assertEqual(self.entries(), {"claude": "Claude | second"})
 
     def test_uv_keeps_the_open_folder_without_trusting_it(self):
         with patch.object(guided_setup, "find", lambda name: "uv"):

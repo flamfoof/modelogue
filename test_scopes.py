@@ -54,7 +54,8 @@ class ScopeTest(unittest.TestCase):
         return [row["body"] for row in self.cli(folder, me, *options, "inbox")]
 
     def place(self, folder, scope="project"):
-        return scopes.resolve(scope, folder).folder
+        """Use the inbox once, because only then does a repository get a permanent one."""
+        return scopes.prepare(scopes.resolve(scope, folder))[0].folder
 
     def test_everything_is_shared_until_a_scope_is_chosen(self):
         one, two = self.repo("one"), self.repo("two")
@@ -109,6 +110,11 @@ class ScopeTest(unittest.TestCase):
                 "ssh://host/Team/app.git", "https://host:8443/Team/app.git"]
         places = [self.place(self.repo(f"server{i}", url)) for i, url in enumerate(urls)]
         self.assertEqual(len(set(places)), len(urls))
+        for i, url in enumerate(["alice@box:app.git", "bob@box:app.git", "git@box:team/my app.git",
+                                 "git@box:team/my other.git", "https://h/git?repo=a", "https://h/git?repo=b"]):
+            place = self.place(self.repo(f"odd{i}", url))
+            self.assertNotIn(place, places)
+            places.append(place)
         same = ["git@host:Team/app", "ssh://git@HOST:22/Team/app.git", "https://host:443/Team/app"]
         self.assertEqual({self.place(self.repo(f"same{i}", url)) for i, url in enumerate(same)}, {places[3]})
 
@@ -130,11 +136,75 @@ class ScopeTest(unittest.TestCase):
         self.remote(one, "https://github.com/team/app")
         self.assertEqual(self.bodies(one), ["early"])
 
+    def test_a_new_repository_at_an_old_path_starts_empty(self):
+        one = self.repo("one")
+        self.cli(one, A, "scope", "project")
+        self.cli(one, A, "send", B, "secret")
+        shutil.rmtree(one)
+        self.assertEqual(self.bodies(self.repo("one")), [])
+
+    def test_renaming_the_folder_or_origin_keeps_the_inbox(self):
+        one = self.repo("one", "https://github.com/up/app")
+        self.cli(one, A, "scope", "project")
+        self.cli(one, A, "send", B, "kept")
+        self.remote(one, "https://github.com/me/app")
+        two = one.rename(self.root / "two")
+        self.assertEqual(self.bodies(two), ["kept"])
+        self.assertEqual(self.bodies(self.repo("upstream", "https://github.com/up/app")), ["kept"])
+        self.assertEqual(self.bodies(self.repo("fork", "https://github.com/me/app")), [])
+
+    def test_clones_join_a_project_that_added_its_origin_later(self):
+        one = self.repo("one")
+        first = self.place(one)
+        self.remote(one, "https://github.com/team/app")
+        self.assertEqual(self.place(one), first)
+        self.assertEqual(self.place(self.repo("two", "https://github.com/team/app")), first)
+
+    def test_looking_does_not_create_anything(self):
+        one = self.repo("one")
+        scopes.resolve("project", one)
+        self.assertEqual([path.name for path in (one / ".git").iterdir()], ["config"])
+        self.assertFalse((self.home / ".modelogue").exists())
+
+    def test_damaged_repositories_stop(self):
+        one = self.repo("one")
+        (one / ".git/modelogue").write_text("../../elsewhere")
+        broken = self.root / "broken"
+        broken.mkdir()
+        (broken / ".git").write_text("gitdir: ../missing/.git/worktrees/broken\n")
+        for folder in (one, broken):
+            with self.assertRaises(ValueError):
+                scopes.resolve("project", folder)
+
+    def test_an_empty_subfolder_inbox_points_to_its_parent(self):
+        one = self.repo("one")
+        self.cli(one, A, "scope", "directory")
+        self.cli(one, A, "send", B, "here")
+        self.assertEqual(self.bodies(one / "src"), [])
+        self.assertIn("--folder", self.errors)
+        self.bodies(one)
+        self.assertNotIn("--folder", self.errors)
+
+    def test_sending_names_a_separate_inbox(self):
+        one = self.repo("one")
+        self.assertNotIn("inbox", self.cli(one, A, "send", B, "x"))
+        self.assertEqual(self.cli(one, A, "--scope", "project", "send", B, "x")["inbox"], "one")
+
+    def test_open_servers_stop_after_the_inbox_changes(self):
+        one = self.repo("one")
+        for folder in (None, str(one)):
+            scopes.save("global")
+            check = mcp_server.watch(folder)
+            check()
+            scopes.save("project")
+            with self.assertRaisesRegex(ValueError, "[Rr]estart|--folder"):
+                check()
+
     def test_credentials_are_never_stored(self):
         one = self.repo("one", "https://user:hunter2@github.com/team/app?token=hunter2")
         self.cli(one, A, "scope", "project")
         self.cli(one, A, "send", B, "hello")
-        for path in self.home.rglob("*.json"):
+        for path in [*self.home.rglob("*.json"), one / ".git/modelogue"]:
             self.assertNotIn("hunter2", path.read_text())
 
     def test_bad_settings_stop_instead_of_sharing(self):

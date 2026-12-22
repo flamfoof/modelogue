@@ -3,7 +3,6 @@
 import argparse
 import json
 import sqlite3
-from functools import partial
 from pathlib import Path
 
 import board
@@ -29,7 +28,29 @@ def instructions(me, place, scope):
     return text
 
 
-def build(adapter, guidance=None):
+def locate(folder):
+    """Find the inbox for a server, or explain why it cannot be known."""
+    scope = scopes.saved() or "global"
+    if scope != "global" and not folder:
+        # A server started elsewhere would silently pick the wrong inbox.
+        raise ValueError(f"The {scope} scope needs --folder in this MCP entry. Run guided setup again.")
+    if scope != "global" and Path(folder).resolve() == Path(__file__).resolve().parent.parent:
+        raise ValueError("The server started in Modelogue's own folder. Replace --directory with --project and "
+                         "--python in this MCP entry, or run guided setup again.")
+    return scopes.resolve(None if folder else "global", folder)
+
+
+def watch(folder, opened=None):
+    """Return a check that fails once this folder belongs to another inbox, for example after a scope change."""
+    opened = opened or scopes.prepare(locate(folder))[0]
+
+    def check():
+        if locate(folder).folder != opened.folder:
+            raise ValueError("The inbox for this folder changed. Restart this assistant session to use the new one.")
+    return check
+
+
+def build(adapter, guidance=None, check=None, inbox_name=None):
     try:
         import anyio
         try:
@@ -51,12 +72,19 @@ def build(adapter, guidance=None):
 
     async def respond(action, *args, **options):
         # Board calls can block on SQLite or a discussion. Keep the protocol loop free.
+        def work():
+            if check:
+                check()
+            return action(*args, **options)
+
         try:
-            result = await anyio.to_thread.run_sync(partial(action, *args, **options))
+            result = await anyio.to_thread.run_sync(work)
         except (ValueError, OSError, sqlite3.Error) as error:
             raise ToolError(str(error)) from error
         if isinstance(result, dict) and "messages" in result:
             result = dict(result, messages=board.compact_rows(result["messages"]))
+        if inbox_name and isinstance(result, dict) and "queued" in result:
+            result = dict(result, inbox=inbox_name)
         return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
     @tool()
@@ -136,19 +164,14 @@ def main():
             parser.error("Discussions need a named Claude or Codex --me address")
         allowance = dict(zip(("turns", "budget", "usage_limit"), limits))
     try:
-        place = None if args.board else scopes.resolve(None if args.folder else "global", args.folder)
-        separate = place and (scopes.saved() or "global") != "global"
-        if separate and not args.folder:
-            # A server started elsewhere would silently pick the wrong inbox.
-            raise ValueError(f"The {scopes.saved()} scope needs --folder in this MCP entry. Run guided setup again.")
-        if separate and Path(args.folder).resolve() == Path(__file__).resolve().parent.parent:
-            raise ValueError("The server started in Modelogue's own folder. Replace --directory with --project and "
-                             "--python in this MCP entry, or run guided setup again.")
-        if place:
-            scopes.prepare(place)
+        place = check = None
+        if not args.board:
+            place, _ = scopes.prepare(locate(args.folder))
+            check = watch(args.folder, place)
         server = build(Adapter(args.me, folder=place.folder if place else args.board, allowance=allowance,
                                settings=scopes.home() if place else None),
-                       instructions(args.me, place, scopes.saved() if place else None))
+                       instructions(args.me, place, scopes.saved() if place else None), check,
+                       place.name if place and place.scope != "global" else None)
     except ValueError as error:
         parser.error(str(error))
     server.run("stdio")

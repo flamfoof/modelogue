@@ -199,7 +199,8 @@ async function places() {
   try {
     const items = await get("places"), select = $("place"), chosen = select.value;
     select.replaceChildren(...items.map(item => {
-      const option = el("option","",item.name+(item.scope === "global" ? "" : " · "+item.scope));
+      const shared = items.filter(other => other.name === item.name).length > 1;
+      const option = el("option","",(shared ? item.detail : item.name)+(item.scope === "global" ? "" : " · "+item.scope));
       option.value = item.id;
       option.title = item.detail;
       option.selected = chosen ? item.id === chosen : item.open;

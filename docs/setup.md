@@ -56,10 +56,11 @@ python /path/to/modelogue/modelogue/scripts/guided_setup.py --scope project
 
 Sessions in different inboxes cannot message or list each other, even if they use the same name.
 
-- **What counts as one project:** worktrees of a repository share an inbox. So do separate clones with the same `origin` address, on GitHub, GitLab or any other host. On other hosts, letter case and unusual port numbers must match too. A fork has its own. A repository that already has an inbox keeps it if you add or change `origin` later.
-- **Folders outside Git** use the global inbox in `project` scope.
+- **What counts as one project:** worktrees of a repository share an inbox. So do separate clones with the same `origin` address, on GitHub, GitLab or any other host. On other hosts, letter case and unusual port numbers must match too. A fork has its own. A repository keeps its inbox if you rename its folder or add or change `origin` later, because Modelogue saves an ID in the file `.git/modelogue`. Git ignores that file and never shares it. Delete it to start a new inbox.
+- **Folders outside Git** use the global inbox in `project` scope. If your home folder is itself a repository, everything below it counts as one project.
 - **Mail never moves.** After you change the scope, earlier mail stays in the inbox it was sent to. Add `--scope global` before a command to read it there.
-- **Existing server entries** may need an update to follow the open folder. Setup does this for the Codex entry and for the current project's Claude Code entry. Run it in your other Claude Code projects too. Until then their server stops with a message instead of using the wrong inbox.
+- **Existing server entries** may need an update to follow the open folder. Setup does this for the Codex entry and for the current project's Claude Code entry. Run it in your other Claude Code projects too. Until then their server stops with a message instead of using the wrong inbox. Restart open assistants after a change. Their mail tools refuse to work until you do.
+- **Copies of the skill** made before v0.13 ignore the scope. Replace them with the current folder.
 
 Scopes keep mail organized. They are not a security barrier, because any program under your account can still open every inbox.
 
@@ -136,6 +137,8 @@ args = ["run", "--directory", "/path/to/modelogue", "--no-project", "--with", "m
 Keep `--directory`. Without it, `uv` follows settings files in the project you open, which could change what program it runs.
 
 These entries use the global inbox. For the `project` or `directory` scope, let guided setup write the entry, or make two changes yourself:
+
+Make both. With `--directory` and `--folder .` together, every project would use Modelogue's own inbox.
 
 1. Replace `"--directory", "/path/to/modelogue"` with `"--project", "/path/to/modelogue", "--python", "/full/path/to/python"`. The full path matters. With only a version number, `uv` can run a Python that the open project supplies.
 2. Add `"--folder", "."` at the end.

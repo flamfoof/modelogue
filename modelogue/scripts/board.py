@@ -377,7 +377,8 @@ def main():
         if args.action == "converse":
             from conversation import converse
             encoding = load_tokenizer()
-            scopes.prepare(place)
+            place, _ = scopes.prepare(place)
+            folder = place.folder
             with open_board(folder) as db:
                 report = converse(db, args, encoding, run)
             print(json.dumps(report))
@@ -391,12 +392,21 @@ def main():
                 parser.error(f"Body is {size} o200k_base tokens, limit {args.max_tokens}. Nothing sent.")
             if args.tokens:
                 print(f"body_tokens={size} encoding=o200k_base", file=sys.stderr)
-        if scopes.prepare(place) and (scopes.home() / "board.sqlite3").exists():
+        place, new = scopes.prepare(place)
+        folder = place.folder
+        if new and (scopes.home() / "board.sqlite3").exists():
             print(f"Started a separate inbox for {place.name}. Earlier mail may be in the global inbox. "
                   "Add --scope global before the command to read it.", file=sys.stderr)
         guard = wake_lock(folder, args.me, args.peer) if args.action == "wake" else nullcontext()
         with guard, open_board(folder) as db:
             result = perform(db, args)
+            if place.scope != "global" and args.action in ("send", "reply"):
+                result["inbox"] = place.name
+            if place.scope == "directory" and args.action == "inbox" and not result:
+                parent = scopes.parent_inbox(args.folder)
+                if parent:
+                    print(f"This folder has its own inbox. To read the one for {parent}, add --folder before the "
+                          "command.", file=sys.stderr)
             output = render(result, args.compact)
             if args.action in ("history", "inbox") and args.tokens:
                 size = len(tokenizer.encode_ordinary(output))

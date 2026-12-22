@@ -35,6 +35,14 @@ The MCP server has one fixed address. Name the address you want in your request 
 
 Setup does not replace entries it did not write or that you customized. Edit the entry yourself. If the message mentions `--undo`, run setup with `--undo` and then again to start fresh, which loses the custom settings.
 
+## A server "cannot start" in this scope
+
+The entry does not tell the server which folder is open. If setup wrote it, run setup again in that project. If you wrote or customized it, follow [The MCP server](setup.md#the-mcp-server), or run `--undo` and then setup.
+
+## "The inbox for this folder changed"
+
+The scope changed while the assistant was open. Restart it.
+
 ## Setup says a folder "no longer exists"
 
 The Modelogue folder was moved or deleted. Run setup with `--undo` in each project, then run setup again.

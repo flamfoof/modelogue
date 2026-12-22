@@ -105,9 +105,9 @@ class Claude:
 
     @staticmethod
     def others(project):
-        """List other projects with an entry that setup would remove."""
-        return [name for name, options in Claude.settings().get("projects", {}).items() if Path(name) != project
-                and (entry := (options.get("mcpServers") or {}).get("modelogue")) and (address_of(entry) or moved(entry))]
+        """Map other projects to their entry, if setup would remove it."""
+        return {name: entry for name, options in Claude.settings().get("projects", {}).items() if Path(name) != project
+                and (entry := (options.get("mcpServers") or {}).get("modelogue")) and (address_of(entry) or moved(entry))}
 
     @staticmethod
     def add(project, command):
@@ -188,7 +188,7 @@ class Codex:
 
     @staticmethod
     def others(project):
-        return []
+        return {}
 
     @staticmethod
     def add(project, command):
@@ -232,8 +232,24 @@ def extras(entry):
 
 def customized(entry):
     """True unless setup would write exactly this entry, so nothing is lost by replacing it."""
+    def plain(command):
+        # Running setup with another Python changes only this path.
+        start = command.index("--python") + 1 if "--python" in command else len(command)
+        return command[:start] + command[start + 1:]
+
     address = address_of(entry)
-    return extras(entry) or [entry.get("command"), *entry["args"]] not in (server_command(address), former_command(address))
+    return extras(entry) or plain([entry.get("command"), *entry["args"]]) not in (
+        plain(server_command(address)), plain(former_command(address)))
+
+
+def blocked(entry, scope):
+    """True if the server cannot tell which project is open, so it would refuse to start or pick a wrong inbox."""
+    args = entry.get("args") or []
+    if scope == "global":
+        return False
+    folder = args[args.index("--folder") + 1] if "--folder" in args[:-1] else None
+    # uv --directory moves the server, so a relative folder no longer means the open one.
+    return not folder or ("--directory" in args and not os.path.isabs(folder))
 
 
 def is_link(path):
@@ -260,7 +276,7 @@ def unlink(path):
     os.rmdir(path) if os.name == "nt" else path.unlink()
 
 
-def plan_skill(client, undo):
+def plan_skill(client, undo, scope):
     path = client.skill()
     if not os.path.lexists(path):
         return "ok" if undo else "change", f"skill link {path}", lambda: link(path)
@@ -269,7 +285,9 @@ def plan_skill(client, undo):
             return "change", f"skill link {path}, whose folder no longer exists", lambda: unlink(path)
         return "skip", f"skill link {path} points to a folder that no longer exists. Run --undo, then setup again", None
     if not (path.exists() and path.resolve() == SKILL):
-        return "skip", f"skill at {path} is another copy, left alone", None
+        old = scope != "global" and not (path / "scripts/scopes.py").exists()
+        return "skip", (f"skill at {path} is another copy, left alone"
+                        + (f". It ignores the {scope} scope until you replace it" if old else "")), None
     if undo and not is_link(path):
         return "skip", f"skill at {path} is this checkout, left alone", None
     return "change" if undo else "ok", f"skill link {path}", lambda: unlink(path)
@@ -295,7 +313,8 @@ def plan_server(client, project, address, explicit, undo, scope):
         if wider:
             current = address_of(wider[0]) or "another server"
             if not explicit or client is Codex:
-                return "skip", f"MCP entry in {wider[1]} already runs {current}, left alone", None
+                return "skip", (f"MCP entry in {wider[1]} already runs {current}, left alone" + (
+                    f". It cannot start in {scope} scope" if address_of(wider[0]) and blocked(wider[0], scope) else "")), None
             text += f". This overrides {current} in {wider[1]}"
         command = server_command(address)
         check_arguments(find(client.label.lower()), command)
@@ -314,10 +333,9 @@ def plan_server(client, project, address, explicit, undo, scope):
     if follows_project(entry):
         return "skip", (f"MCP entry for {current} lets uv follow settings in the open project, which could change what "
                         f'it runs. Add "--directory", "{SKILL.as_posix()}" after "run" in its arguments'), None
-    # A server without --folder only knows the global inbox.
-    outdated = scope != "global" and "--folder" not in entry["args"]
+    outdated = blocked(entry, scope)
     if outdated and customized(entry):
-        return "skip", (f"MCP entry for {current} has custom settings and only knows the global inbox. Run --undo first "
+        return "skip", (f"MCP entry for {current} has custom settings and cannot tell which folder is open. Run --undo first "
                         "to replace it, or see docs/setup.md to add --folder yourself"), None
     if not explicit:
         address = current
@@ -426,7 +444,9 @@ def setup(args, ask):
     if not project.is_dir():
         raise ValueError(f"No such project folder: {project}")
     # Claude Code files project settings under the git root.
-    project = next((folder for folder in (project, *project.parents) if (folder / ".git").exists()), project)
+    found = scopes.repository(project)
+    if found:  # Worktrees use the settings of their main repository.
+        project = found[1].parent if found[1].name == ".git" else found[0]
     models, efforts = pairs(args.model, "--model"), pairs(args.effort, "--effort")
     if args.profile:
         efforts = dict.fromkeys(args.client or CLIENTS, model_settings.PROFILES[args.profile]) | efforts
@@ -480,7 +500,7 @@ def setup(args, ask):
         address = f"{client.label} | {label.strip()}"
         entry = None if explicit else client.registered(project)
         addresses[name] = entry and address_of(entry) or address
-        steps.append((client.label, *plan_skill(client, args.undo)))
+        steps.append((client.label, *plan_skill(client, args.undo, scope)))
         steps.append((client.label, *plan_server(client, project, address, explicit, args.undo, scope)))
         if not args.undo and (name in models or name in efforts):
             wanted = models.get(name), efforts.get(name)
@@ -502,6 +522,13 @@ def setup(args, ask):
     if not args.undo and not prompting:
         for name in found:
             print(f"{CLIENTS[name].label}: discussions use " + "\n  ".join(describe_models(name, path, args.models, addresses[name])))
+    neighbors = {} if args.undo or "claude" not in found else Claude.others(project)
+    if scope == "global":
+        for name, entry in neighbors.items():
+            address = address_of(entry)
+            if address and address.lower() == addresses["claude"].lower():
+                print(f"Claude: {name} also uses {address}. They share an inbox unless you choose another --session, "
+                      "or --scope project.")
     changes = [step for step in steps if step[1] == "change"]
     if not changes:
         print("Nothing to change.")
@@ -520,6 +547,9 @@ def setup(args, ask):
     for name in found:
         entry = CLIENTS[name].registered(project)
         address = entry and address_of(entry)
+        if address and blocked(entry, scope):
+            print(f"{CLIENTS[name].label}: this MCP entry cannot start in {scope} scope, so its mail tools will not work")
+            continue
         if address:
             ready[name] = address
         if address and not args.no_check:
@@ -528,6 +558,9 @@ def setup(args, ask):
                 raise ValueError(f"{entry['command']} was not found on PATH")
             check_server([program, *entry["args"]], address)
             print(f"{CLIENTS[name].label}: handoff passed as {address} on a disposable board")
+    for name, entry in neighbors.items():
+        if blocked(entry, scope):
+            print(f"Claude: {name} has an entry that cannot start in {scope} scope. Run setup there too.")
     if changes:
         print("Restart open client sessions to load the changes.")
         if len(ready) == 2:
