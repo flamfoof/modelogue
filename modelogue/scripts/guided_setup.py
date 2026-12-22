@@ -1,0 +1,352 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Connect installed clients to Modelogue. Previews every change unless you confirm it.
+
+Clients are registered through their own commands, so their configuration files are never edited here.
+"""
+import argparse
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import model_settings
+from adapter import Adapter
+
+
+SKILL = Path(__file__).resolve().parent.parent
+SERVER = SKILL / "scripts/mcp_server.py"
+OTHERS = ("ollama", "hermes", "opencode", "gemini", "pi", "grok")
+
+
+def launcher():
+    uv = shutil.which("uv")
+    if uv:
+        # Avoid < and > here. Clients installed as .cmd shims would treat them as redirection.
+        return [uv, "run", "--no-project", "--with", "mcp~=2.4", "python", str(SERVER)]
+    if importlib.util.find_spec("mcp"):
+        return [sys.executable, str(SERVER)]
+    raise ValueError("Install uv, or run python -m pip install mcp, then retry.")
+
+
+def run(client, *args, project, check=True):
+    result = subprocess.run([shutil.which(client), *args], cwd=project, stdin=subprocess.DEVNULL,
+                            capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+    if check and result.returncode:
+        raise ValueError(f"{client} {' '.join(args[:2])} failed: {(result.stderr or result.stdout).strip()}")
+    return result
+
+
+class Claude:
+    label = "Claude"
+    scope = "this project only"
+
+    @staticmethod
+    def skill():
+        return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "skills/modelogue"
+
+    @staticmethod
+    def registered(project):
+        # claude mcp get starts the server to report its health. Reading the file does not.
+        path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
+        try:
+            projects = json.loads(path.read_text(encoding="utf-8")).get("projects", {})
+        except FileNotFoundError:
+            return None
+        for name, options in projects.items():
+            if Path(name) == project:
+                return (options.get("mcpServers") or {}).get("modelogue")
+        return None
+
+    @staticmethod
+    def add(project, command):
+        run("claude", "mcp", "add", "-s", "local", "modelogue", "--", *command, project=project)
+
+    @staticmethod
+    def remove(project):
+        run("claude", "mcp", "remove", "-s", "local", "modelogue", project=project)
+
+
+class Codex:
+    label = "Codex"
+    scope = "every Codex project"
+
+    @staticmethod
+    def skill():
+        return Path.home() / ".agents/skills/modelogue"
+
+    @staticmethod
+    def registered(project):
+        result = run("codex", "mcp", "get", "modelogue", "--json", project=project, check=False)
+        if result.returncode:
+            if "No MCP server named" in result.stderr:
+                return None
+            # codex mcp add overwrites silently, so an unreadable entry must stop here.
+            raise ValueError(f"Cannot read Codex MCP settings: {result.stderr.strip()}")
+        return json.loads(result.stdout)["transport"]
+
+    @staticmethod
+    def add(project, command):
+        run("codex", "mcp", "add", "modelogue", "--", *command, project=project)
+
+    @staticmethod
+    def remove(project):
+        run("codex", "mcp", "remove", "modelogue", project=project)
+
+
+CLIENTS = {"claude": Claude, "codex": Codex}
+
+
+def address_of(entry):
+    """Return the address of an entry that runs this checkout's server, otherwise None."""
+    args = entry.get("args") or []
+    if any(Path(arg).name == SERVER.name and Path(arg).resolve() == SERVER for arg in args) and "--me" in args[:-1]:
+        return args[args.index("--me") + 1]
+    return None
+
+
+def is_link(path):
+    try:
+        return bool(os.readlink(path))
+    except OSError:
+        return False
+
+
+def link(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(SKILL), str(path))  # Symlinks need extra rights on Windows.
+    else:
+        path.symlink_to(SKILL, target_is_directory=True)
+
+
+def unlink(path):
+    os.rmdir(path) if os.name == "nt" else path.unlink()
+
+
+def plan_skill(client, undo):
+    path = client.skill()
+    if not os.path.lexists(path):
+        return "ok" if undo else "change", f"skill link {path}", lambda: link(path)
+    if not (path.exists() and path.resolve() == SKILL):
+        return "skip", f"skill at {path} is another copy, left alone", None
+    if undo and not is_link(path):
+        return "skip", f"skill at {path} is this checkout, left alone", None
+    return "change" if undo else "ok", f"skill link {path}", lambda: unlink(path)
+
+
+def plan_server(client, project, address, explicit, undo):
+    entry = client.registered(project)
+    if entry is None:
+        command = None if undo else [*launcher(), "--me", address]
+        return ("ok" if undo else "change", f"MCP server as {address} for {client.scope}" if not undo
+                else "MCP server not registered", lambda: client.add(project, command))
+    current = address_of(entry)
+    if current is None:
+        return "skip", "existing MCP entry named modelogue runs something else, left alone", None
+    if undo:
+        return "change", f"MCP server as {current} for {client.scope}", lambda: client.remove(project)
+    if current.lower() == address.lower() or not explicit:
+        return "ok", f"MCP server as {current} for {client.scope}", None
+    if entry.get("env") or entry.get("cwd"):
+        return "skip", f"MCP entry for {current} has custom settings, left alone. Edit its --me yourself.", None
+    args = list(entry["args"])
+    args[args.index("--me") + 1] = address
+
+    def replace():
+        client.remove(project)
+        try:
+            client.add(project, [entry["command"], *args])
+        except (ValueError, OSError, subprocess.SubprocessError):
+            client.add(project, [entry["command"], *entry["args"]])
+            raise
+
+    return "change", f"MCP server address from {current} to {address} for {client.scope}", replace
+
+
+def describe_models(name, path, listing):
+    """Report settings and stale pins. Never start a client to refresh the list."""
+    settings = model_settings.resolve(model_settings.load(path), CLIENTS[name].label)
+    lines = [f"model {settings['model'] or 'client default'}, effort {settings['effort'] or 'client default'}"]
+    try:
+        available = model_settings.catalog(name)
+    except ValueError as error:
+        return lines + ([str(error)] if listing else [])
+    if settings["model"] and settings["model"] not in available["models"]:
+        lines.append(f"{settings['model']} is not in the client's cached list. It may be an alias or "
+                     "unavailable. Setting kept.")
+    if listing:
+        lines.append(f"cached list from {available['fetched_at']}")
+        for model, levels in available["models"].items():
+            hint = available["provider_suggested_effort"].get(model)
+            lines.append(f"  {model} ({', '.join(levels) or 'no effort levels listed'}"
+                         + (f", provider suggests {hint})" if hint else ")"))
+    return lines
+
+
+def check_server(command, address):
+    """Launch the registered server on a disposable board and complete one handoff. No model runs."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        peer = Adapter("Setup | check", folder=Path(folder))
+        sent = peer.send(address, "ping")["queued"]
+        process = subprocess.Popen([*command, "--board", folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, encoding="utf-8")
+        errors = []
+        drain = threading.Thread(target=lambda: errors.extend(process.stderr), daemon=True)
+        drain.start()
+        # The first launch can download the MCP SDK.
+        timer = threading.Timer(180, process.kill)
+        timer.start()
+
+        def request(method, **params):
+            request.count += 1
+            process.stdin.write(json.dumps(dict(jsonrpc="2.0", id=request.count, method=method, params=params)) + "\n")
+            process.stdin.flush()
+            line = process.stdout.readline()
+            if not line:
+                process.wait(timeout=10)
+                drain.join(timeout=5)
+                raise ValueError(f"The server stopped: {''.join(errors).strip()[-500:]}")
+            reply = json.loads(line)
+            if "error" in reply or reply["result"].get("isError"):
+                raise ValueError(f"The server refused {method}: {line.strip()[:500]}")
+            return reply["result"]
+
+        request.count = 0
+        try:
+            request("initialize", protocolVersion="2025-06-18", capabilities={},
+                    clientInfo=dict(name="modelogue-setup", version="0"))
+            process.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+            request("tools/call", name="reply", arguments=dict(id=sent, body="pong"))
+        finally:
+            timer.cancel()
+            process.kill()
+            process.wait()
+            for stream in (process.stdin, process.stdout, process.stderr):
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        answers = [(row["sender"], row["body"], row["reply_to"]) for row in peer.inbox()["messages"]]
+        if answers != [(address, "pong", sent)]:
+            raise ValueError(f"Expected one linked reply from {address}, got {answers}")
+
+
+def pairs(values, option):
+    choices = {}
+    for value in values:
+        name, separator, choice = value.partition("=")
+        if name.lower() not in CLIENTS or not separator or not choice:
+            raise ValueError(f"Use {option} CLIENT=VALUE with {' or '.join(CLIENTS)}")
+        choices[name.lower()] = choice
+    return choices
+
+
+def setup(args, ask):
+    project = Path(args.project).resolve()
+    if not project.is_dir():
+        raise ValueError(f"No such project folder: {project}")
+    # Claude Code files project settings under the git root.
+    project = next((folder for folder in (project, *project.parents) if (folder / ".git").exists()), project)
+    models, efforts = pairs(args.model, "--model"), pairs(args.effort, "--effort")
+    names = args.client or list(CLIENTS)
+    found = [name for name in names if shutil.which(name)]
+    for name in names:
+        if name not in found:
+            print(f"{CLIENTS[name].label}: not found on PATH")
+    others = [name for name in OTHERS if shutil.which(name)]
+    if others:
+        print(f"Also on PATH, not supported by setup yet: {', '.join(others)}")
+    if not found:
+        raise ValueError("Install Claude Code or Codex first.")
+    path = Path.home() / ".modelogue/models.json"
+    label = args.session
+    default = re.sub(r"[^\w .-]+", "-", project.name).strip(" .-") or "main"
+    prompting = ask and not args.apply and not args.undo
+    if prompting and label is None:
+        label = ask(f"Session label [{default}, or keep an existing one]: ").strip() or None
+    explicit = label is not None
+    label = default if label is None else label
+    if not re.fullmatch(r"[\w .-]+", label) or "\n" in label or not label.strip():
+        raise ValueError("Use letters, numbers, spaces, dots, dashes or underscores in the session label")
+    if prompting:
+        for name in found:
+            client = CLIENTS[name].label
+            print(f"{client}: " + "\n  ".join(describe_models(name, path, True)))
+            for choices, kind in ((models, "model"), (efforts, "effort")):
+                extra = ", or default to follow the client" if kind == "model" else ""
+                answer = "" if name in choices else ask(f"{client} {kind} for discussions [Enter keeps it{extra}]: ")
+                if answer.strip():
+                    choices[name] = answer.strip()
+
+    # Validate every choice before the first change.
+    steps, commands = [], {}
+    for name in found:
+        client = CLIENTS[name]
+        address = f"{client.label} | {label.strip()}"
+        steps.append((client.label, *plan_skill(client, args.undo)))
+        steps.append((client.label, *plan_server(client, project, address, explicit, args.undo)))
+        if not args.undo and (name in models or name in efforts):
+            wanted = models.get(name), efforts.get(name)
+            chosen = model_settings.choose(path, client.label, *wanted)[name]
+            same = chosen == model_settings.load(path).get(name)
+            text = f"discussion model {chosen['model'] or 'client default'}, effort {chosen['effort'] or 'client default'}"
+            steps.append((client.label, "ok" if same else "change", text, lambda c=client, w=wanted:
+                          model_settings.save(path, model_settings.choose(path, c.label, *w))))
+    verbs = {"ok": "nothing to remove" if args.undo else "ready", "skip": "skip",
+             "change": "remove" if args.undo else "set up"}
+    for client, state, text, _ in steps:
+        print(f"{client}: [{verbs[state]}] {text}")
+    if not args.undo and not prompting:
+        for name in found:
+            print(f"{CLIENTS[name].label}: discussions use " + "\n  ".join(describe_models(name, path, args.models)))
+    changes = [step for step in steps if step[1] == "change"]
+    if not changes:
+        print("Nothing to change.")
+    elif not args.apply and not (ask and ask("Apply these changes? [y/N]: ").strip().lower() in ("y", "yes")):
+        print("Preview only. Repeat with --apply to make these changes.")
+        return
+    for client, _, text, action in changes:
+        action()
+        print(f"{client}: done, {text}")
+    if args.undo or args.no_check:
+        return
+    for name in found:
+        entry = CLIENTS[name].registered(project)
+        address = entry and address_of(entry)
+        if address:
+            check_server([entry["command"], *entry["args"]], address)
+            print(f"{CLIENTS[name].label}: handoff passed as {address} on a disposable board")
+    if changes:
+        print("Restart open client sessions to load the changes.")
+
+
+def main(argv=None, ask=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--client", action="append", choices=list(CLIENTS), help="Limit to this client, repeatable")
+    parser.add_argument("--session", help="Session label, by default the project folder name")
+    parser.add_argument("--project", default=".", help="Project that Claude Code opens (default current folder)")
+    parser.add_argument("--model", action="append", default=[], metavar="CLIENT=ID",
+                        help="Pin a listed discussion model, or use default to follow the client")
+    parser.add_argument("--effort", action="append", default=[], metavar="CLIENT=LEVEL", help="Discussion effort")
+    parser.add_argument("--models", action="store_true", help="List each client's cached models and efforts")
+    parser.add_argument("--undo", action="store_true", help="Remove what setup added. Mail and settings stay.")
+    parser.add_argument("--apply", action="store_true", help="Make the changes without asking")
+    parser.add_argument("--no-check", action="store_true", help="Skip the handoff check")
+    args = parser.parse_args(argv)
+    try:
+        setup(args, ask)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"Setup stopped: {error}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(ask=input if sys.stdin.isatty() else None))

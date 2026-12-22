@@ -1,0 +1,238 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Check guided setup against stub clients and disposable folders. No client configuration is touched."""
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parent / "modelogue/scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import guided_setup
+import model_settings
+
+# Behaves like the real commands: Claude refuses to replace an entry and Codex silently overwrites it.
+STUB = '''
+import json, os, sys
+from pathlib import Path
+client, args = sys.argv[1], sys.argv[2:]
+path = Path(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json") if client == "claude" else Path(os.environ["CODEX_HOME"], "stub.json")
+data = json.loads(path.read_text()) if path.exists() else {}
+servers = data if client == "codex" else (data.setdefault("projects", {})
+    .setdefault(Path.cwd().as_posix(), {}).setdefault("mcpServers", {}))
+with open(Path(os.environ["CODEX_HOME"], "calls.txt"), "a") as log: log.write(" ".join([client, *args[:2]]) + "\\n")
+if args[1] == "add":
+    if client == "claude" and "modelogue" in servers: sys.exit("already exists")
+    command = args[args.index("--") + 1:]
+    servers["modelogue"] = dict(command=command[0], args=command[1:], env=None)
+elif args[1] == "remove": del servers["modelogue"]
+elif args[1] == "get":
+    if "modelogue" not in servers: sys.exit("No MCP server named")
+    print(json.dumps(dict(name="modelogue", transport=servers["modelogue"])))
+path.write_text(json.dumps(data))
+'''
+
+
+class SetupTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        for name in ("home", "claude", "codex", "bin", "my project"):
+            (self.root / name).mkdir()
+        self.project = self.root / "my project"
+        self.settings = self.root / "home/.modelogue/models.json"
+        (self.root / "stub.py").write_text(STUB)
+        self.stub("claude")
+        self.stub("codex")
+        home = str(self.root / "home")
+        environment = patch.dict(os.environ, HOME=home, USERPROFILE=home, PATH=str(self.root / "bin"),
+                                 CLAUDE_CONFIG_DIR=str(self.root / "claude"), CODEX_HOME=str(self.root / "codex"))
+        environment.start()
+        self.addCleanup(environment.stop)
+        launcher = patch.object(guided_setup, "launcher", lambda: [sys.executable, str(guided_setup.SERVER)])
+        launcher.start()
+        self.addCleanup(launcher.stop)
+
+    def stub(self, name):
+        if os.name == "nt":
+            (self.root / "bin" / f"{name}.cmd").write_text(
+                f'@"{sys.executable}" "{self.root / "stub.py"}" {name} %*\n')
+        else:
+            path = self.root / "bin" / name
+            path.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{self.root / "stub.py"}" {name} "$@"\n')
+            path.chmod(0o755)
+
+    def run_setup(self, *args, ask=None, code=0):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = guided_setup.main(["--project", str(self.project), "--no-check", *args], ask=ask)
+        self.assertEqual(result, code, output.getvalue())
+        return output.getvalue()
+
+    def entries(self):
+        found = {}
+        for name, client in guided_setup.CLIENTS.items():
+            entry = client.registered(self.project)
+            if entry:
+                found[name] = guided_setup.address_of(entry)
+        return found
+
+    def skills(self):
+        return [self.root / "claude/skills/modelogue", self.root / "home/.agents/skills/modelogue"]
+
+    def snapshot(self):
+        return {str(p.relative_to(self.root)): p.read_bytes() for p in self.root.rglob("*")
+                if p.is_file() and p.name != "calls.txt" and "skills" not in p.parts}
+
+    def test_preview_changes_nothing(self):
+        before = self.snapshot()
+        output = self.run_setup("--session", "demo")
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(any(path.exists() for path in self.skills()))
+        self.assertIn("Claude | demo", output)
+        self.assertIn("--apply", output)
+
+    def test_apply_repeat_and_undo(self):
+        self.run_setup("--apply")
+        self.assertEqual(self.entries(), {"claude": "Claude | my project", "codex": "Codex | my project"})
+        for path in self.skills():
+            self.assertTrue((path / "SKILL.md").is_file())
+        before = self.snapshot()
+        self.assertIn("Nothing to change", self.run_setup("--apply"))
+        self.assertEqual(self.snapshot(), before)
+        self.run_setup("--undo")
+        self.assertEqual(len(self.entries()), 2)
+        self.run_setup("--undo", "--apply")
+        self.assertEqual(self.entries(), {})
+        self.assertFalse(any(os.path.lexists(path) for path in self.skills()))
+        self.assertTrue((guided_setup.SKILL / "SKILL.md").is_file())
+
+    def test_other_entries_and_skill_copies_are_left_alone(self):
+        (self.root / "codex/stub.json").write_text(json.dumps(
+            dict(modelogue=dict(command="other", args=["--me", "x"], env=None))))
+        copy = self.skills()[0]
+        copy.mkdir(parents=True)
+        (copy / "SKILL.md").write_text("mine")
+        for options in (["--apply", "--session", "demo"], ["--undo", "--apply"]):
+            self.assertIn("left alone", self.run_setup(*options))
+            self.assertEqual(json.loads((self.root / "codex/stub.json").read_text())["modelogue"]["command"], "other")
+            self.assertEqual((copy / "SKILL.md").read_text(), "mine")
+
+    def test_address_changes_only_on_request(self):
+        self.run_setup("--apply", "--session", "first")
+        path = self.root / "codex/stub.json"
+        data = json.loads(path.read_text())
+        data["modelogue"]["args"] += ["--discuss-turns", "2"]
+        path.write_text(json.dumps(data))
+        self.run_setup("--apply")
+        self.assertEqual(self.entries()["codex"], "Codex | first")
+        self.run_setup("--apply", "--session", "second")
+        self.assertEqual(self.entries(), {"claude": "Claude | second", "codex": "Codex | second"})
+        self.assertEqual(json.loads(path.read_text())["modelogue"]["args"][-2:], ["--discuss-turns", "2"])
+
+    def test_failed_address_change_restores_the_entry(self):
+        self.run_setup("--apply", "--session", "first")
+        codex, calls = guided_setup.Codex, []
+
+        def add(project, command, original=codex.add):
+            calls.append(command)
+            if len(calls) == 1:
+                raise ValueError("add failed")
+            original(project, command)
+
+        with patch.object(codex, "add", staticmethod(add)):
+            self.assertIn("add failed", self.run_setup("--apply", "--session", "second", "--client", "codex", code=1))
+        self.assertEqual(self.entries()["codex"], "Codex | first")
+
+    def test_custom_environment_is_not_dropped(self):
+        self.run_setup("--apply", "--session", "first")
+        path = self.root / "codex/stub.json"
+        data = json.loads(path.read_text())
+        data["modelogue"]["env"] = {"KEEP": "1"}
+        path.write_text(json.dumps(data))
+        self.assertIn("left alone", self.run_setup("--apply", "--session", "second"))
+        self.assertEqual(self.entries()["codex"], "Codex | first")
+
+    def test_subfolders_use_the_git_root(self):
+        (self.project / ".git").mkdir()
+        (self.project / "sub").mkdir()
+        self.run_setup("--apply", "--project", str(self.project / "sub"))
+        self.assertEqual(self.entries()["claude"], "Claude | my project")
+
+    def test_client_selection_and_missing_clients(self):
+        self.run_setup("--apply", "--client", "codex")
+        self.assertEqual(list(self.entries()), ["codex"])
+        for path in (self.root / "bin").iterdir():
+            path.unlink()
+        self.run_setup("--apply", code=1)
+
+    def test_rejects_unsafe_labels(self):
+        for label in ("a | b", 'a"b', "%PATH%", "a&b", "", "x\n"):
+            self.run_setup("--apply", "--session", label, code=1)
+        self.assertEqual(self.entries(), {})
+
+    def catalog(self, *models):
+        (self.root / "codex/models_cache.json").write_text(json.dumps(dict(fetched_at="2026-01-01", models=[
+            dict(slug=name, visibility="list", default_reasoning_level="medium",
+                 supported_reasoning_levels=[dict(effort="low"), dict(effort="medium")]) for name in models])))
+
+    def test_models_change_only_on_request(self):
+        self.catalog("sol", "terra")
+        self.run_setup("--apply")
+        self.assertFalse(self.settings.exists())
+        self.run_setup("--model", "codex=sol")
+        self.assertFalse(self.settings.exists())
+        self.run_setup("--apply", "--model", "codex=sol", "--effort", "codex=low")
+        self.assertEqual(model_settings.load(self.settings), {"codex": {"model": "sol", "effort": "low"}})
+        before = self.settings.read_bytes()
+        self.run_setup("--apply", "--model", "codex=unknown", code=1)
+        self.run_setup("--apply", "--effort", "codex=max", code=1)
+        self.catalog("terra")
+        self.assertIn("sol is not in", self.run_setup("--apply"))
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.run_setup("--apply", "--model", "codex=default")
+        self.assertEqual(model_settings.load(self.settings)["codex"], {"model": None, "effort": "low"})
+
+    def test_rejected_choice_changes_nothing(self):
+        self.catalog("sol")
+        self.run_setup("--apply", "--model", "codex=unknown", code=1)
+        self.assertEqual(self.entries(), {})
+
+    def test_provider_suggestion_is_shown(self):
+        self.catalog("sol")
+        output = self.run_setup("--client", "codex", "--models")
+        self.assertIn("sol", output)
+        self.assertIn("suggests medium", output)
+
+    def test_prompts_then_confirms(self):
+        self.catalog("sol")
+        answers = {"label": "typed", "Codex model": "sol", "Codex effort": "low", "Apply": "y"}
+
+        def ask(prompt):
+            return next((v for k, v in answers.items() if k in prompt), "")
+
+        self.run_setup(ask=ask)
+        self.assertEqual(self.entries()["codex"], "Codex | typed")
+        self.assertEqual(model_settings.load(self.settings), {"codex": {"model": "sol", "effort": "low"}})
+        self.run_setup("--undo", ask=lambda prompt: "")
+        self.assertEqual(len(self.entries()), 2)
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp"), "MCP SDK unavailable")
+    def test_check_completes_a_handoff_off_the_real_board(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = guided_setup.main(["--project", str(self.project), "--apply", "--session", "demo"])
+        self.assertEqual(code, 0, output.getvalue())
+        self.assertEqual(output.getvalue().count("handoff passed"), 2)
+        self.assertFalse((self.root / "home/.modelogue").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

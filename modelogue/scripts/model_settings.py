@@ -65,6 +65,7 @@ def catalog(client):
             fetched = cache["fetched_at"]
             models = {m["slug"]: [e["effort"] for e in m["supported_reasoning_levels"]]
                       for m in cache["models"] if m.get("visibility") == "list"}
+            suggested = {m["slug"]: m.get("default_reasoning_level") for m in cache["models"]}
             try:
                 import tomllib
                 with (folder / "config.toml").open("rb") as stream:
@@ -91,13 +92,19 @@ def catalog(client):
             selected = data["state"].get("model")
             models = {m["id"]: [e["id"] for e in (m.get("thinking") or {}).get("effort_options", [])]
                       for m in data["config"]["models"]}
+            suggested = {m["id"]: e["id"] for m in data["config"]["models"]
+                         for e in (m.get("thinking") or {}).get("effort_options", [])
+                         if (e.get("badge") or {}).get("message") == "Recommended"}
         if not models:
             raise ValueError("Empty catalog")
         models = {name: [level for level in levels if level in EFFORTS[client]]
                   for name, levels in models.items() if isinstance(name, str)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
         raise ValueError(f"No readable {client} catalog. Open the client's model picker and retry.") from error
-    return dict(fetched_at=fetched, client_selection=selected if selected in models else None, models=models)
+    # The provider's own hint, not a measured Modelogue recommendation.
+    suggested = {name: suggested[name] for name, levels in models.items() if suggested.get(name) in levels}
+    return dict(fetched_at=fetched, client_selection=selected if selected in models else None,
+                models=models, provider_suggested_effort=suggested)
 
 
 def describe(path, address, available=False):
@@ -107,23 +114,35 @@ def describe(path, address, available=False):
     return settings
 
 
-def initialize(path, address, selection, effort):
+def choose(path, address, selection, effort):
+    """Return validated profiles without saving. A None selection keeps the current model."""
     profiles = load(path)
     key = address.lower()
     client = key.split(" | ")[0]
     current = resolve(profiles, address)
     if selection == "current" and current["model"]:
         raise ValueError("A model is already pinned. Specify an explicit ID to change it.")
-    available = catalog(client)
-    model = available["client_selection"] if selection == "current" else selection
-    if not model or model not in available["models"]:
-        raise ValueError("Choose a visible model ID from models --list")
+    if effort is not None and effort not in EFFORTS[client]:
+        raise ValueError(f"Invalid effort. Choose from {', '.join(EFFORTS[client])}")
+    model = current["model"] if selection is None else None if selection == "default" else selection
+    if model:
+        available = catalog(client)
+        if model == "current":
+            model = available["client_selection"]
+        if selection is not None and (not model or model not in available["models"]):
+            raise ValueError("Choose a visible model ID from models --list")
+        levels = available["models"].get(model)
+    else:
+        levels = None
     if effort is None:
         effort = current["effort"]
-    levels = available["models"][model]
     if effort and levels and effort not in levels:
         raise ValueError(f"{model} does not list effort {effort}")
     profiles[key] = dict(model=model, effort=effort)
+    return profiles
+
+
+def save(path, profiles):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         candidate = Path(tmp.name)
@@ -133,4 +152,9 @@ def initialize(path, address, selection, effort):
         candidate.replace(path)
     finally:
         candidate.unlink(missing_ok=True)
-    return profiles[key]
+
+
+def initialize(path, address, selection, effort):
+    profiles = choose(path, address, selection, effort)
+    save(path, profiles)
+    return profiles[address.lower()]

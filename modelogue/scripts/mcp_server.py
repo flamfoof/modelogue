@@ -4,6 +4,7 @@ import argparse
 import json
 import sqlite3
 from functools import partial
+from pathlib import Path
 
 import board
 from adapter import Adapter
@@ -108,6 +109,7 @@ def build(adapter):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--me", required=True, type=board.address, help="Address for every call")
+    parser.add_argument("--board", type=Path, metavar="FOLDER", help="Use this folder instead of ~/.modelogue")
     for name, purpose in (("turns", "model calls"), ("budget", "posted o200k_base tokens"),
                           ("usage", "reported provider tokens")):
         parser.add_argument(f"--discuss-{name}", type=int, metavar="N",
@@ -122,7 +124,7 @@ def main():
             parser.error("Discussions need a named Claude or Codex --me address")
         allowance = dict(zip(("turns", "budget", "usage_limit"), limits))
     try:
-        server = build(Adapter(args.me, allowance=allowance))
+        server = build(Adapter(args.me, folder=args.board, allowance=allowance))
     except ValueError as error:
         parser.error(str(error))
     server.run("stdio")
