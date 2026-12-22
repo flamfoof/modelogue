@@ -1,10 +1,12 @@
 """Exercise the CLI across independent processes without touching live mail."""
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -239,6 +241,98 @@ with tempfile.TemporaryDirectory() as home:
     assert history(ana, "--with", "Orla", "--new")[-1] == delayed
     assert history(ana, "--with", "Orla", "--new") == []
 
+    # --wait blocks until matching mail or timeout, and never claims.
+    def wait_inbox(viewer, seconds, *args, during=None, action="inbox"):
+        """Call during(process) once the listener is registered."""
+        process = subprocess.Popen(
+            [sys.executable, SCRIPT, "--me", viewer, action, "--wait", str(seconds), *args],
+            env=dict(os.environ, HOME=home, USERPROFILE=home),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+        )
+        try:
+            if during:
+                deadline = time.monotonic() + 15
+                while not listening(viewer):
+                    assert process.poll() is None, process.communicate()
+                    assert time.monotonic() < deadline, "Listener never registered"
+                    time.sleep(0.05)
+                during(process)
+            output, errors = process.communicate(timeout=10)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+        assert process.returncode == 0, errors
+        assert not listening(viewer)
+        return json.loads(output)
+
+    def listening(viewer):
+        with closing(sqlite3.connect(Path(home) / ".modelogue/board.sqlite3")) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'listeners'").fetchone():
+                return False
+            return db.execute("SELECT 1 FROM listeners WHERE address = ? COLLATE NOCASE",
+                              (viewer,)).fetchone() is not None
+
+    for seconds in ("0", "-1", "86401", "1.5", "soon"):
+        call("Wren | args", "inbox", "--wait", seconds, ok=False)
+
+    # The recovery interval exceeds the process timeout, so only a signal can pass.
+    ready = queue(ana, "Wren | queued", "Already here")
+    for _ in range(2):
+        assert [m["id"] for m in wait_inbox("Wren | queued", 60)] == [ready]
+    assert [m["id"] for m in wait_inbox("Wren | queued", 60, "--new")] == [ready]
+    started = time.monotonic()
+    assert wait_inbox("Wren | queued", 1, "--new") == []
+    assert time.monotonic() - started >= 0.9
+    assert seen("Wren | queued", "inbox") == [ready]
+
+    for viewer, target, options in (
+        ("Wren | direct", "wren|DIRECT", []), ("Lark | shared", "Lark", []),
+        ("Wren | new", "Wren | new", ["--new"]),
+    ):
+        if options:
+            queue(ana, viewer, "Seen before waiting")
+            assert len(seen(viewer, "inbox", "--new")) == 1
+        delivered = []
+
+        def deliver(process):
+            queue(ana, "Wren | elsewhere", "Unrelated")
+            queue(viewer, ana, "Outgoing")
+            time.sleep(0.5)
+            assert process.poll() is None, "Unrelated mail ended the wait"
+            delivered.append(queue(ana, target, "Delayed"))
+
+        received = wait_inbox(viewer, 60, *options, during=deliver)
+        assert [m["id"] for m in received] == delivered, received
+        assert received[0]["handled_by"] is None
+        assert seen(viewer, "inbox")[-1:] == delivered
+        if options:
+            assert seen(viewer, "inbox", "--new") == []
+
+    sleeper = "Finch | worker"
+    wake = ["--from", ana, "--", sys.executable, "-c", "import sys;print(sys.stdin.read())"]
+
+    def trigger(process):
+        duplicate = call(sleeper.upper(), "wake", "--wait", "1", *wake, ok=False)
+        assert "wake lock" in duplicate
+        with closing(sqlite3.connect(Path(home) / ".modelogue/board.sqlite3")) as db:
+            port = db.execute("SELECT port FROM listeners WHERE address = ?", (sleeper,)).fetchone()[0]
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.sendto(b"not a message", ("127.0.0.1", port))
+        queue(ben, sleeper, "Wrong sender")
+        queue(ana, "Finch", "Shared mail")
+        assert process.poll() is None
+        queue(ana, sleeper, tricky)
+
+    event = wait_inbox(sleeper, 60, *wake, action="wake", during=trigger)
+    assert event["body"] == tricky and event["sender"] == ana
+    assert event["id"] in seen(sleeper, "inbox")
+    assert wait_inbox(sleeper, 1, *wake, action="wake") == []
+    retry = queue(ana, sleeper, "Retry")
+    call(sleeper, "wake", "--wait", "1", *wake[:-1], "raise SystemExit(2)", ok=False)
+    assert wait_inbox(sleeper, 1, *wake, action="wake")["id"] == retry
+    call("Finch", "wake", "--wait", "1", *wake, ok=False)
+    call(sleeper, "wake", "--wait", "1", "--from", ana, ok=False)
     call(reader, "inbox", "--limit", "0", ok=False)
     call(reader, "send", writer, "bad", "--max-tokens", "0", ok=False)
     try:
@@ -257,4 +351,4 @@ with tempfile.TemporaryDirectory() as home:
         call(reader, "reply", str(ids[0]), body, "--max-tokens", str(size), "--tokens")
         assert call(writer, "inbox", "--tokens")[0]["body"] == body
         print("Token budgets passed")
-    print("Inbox, routing, replies, claims, concurrent sends, sessions, history and compact passed")
+    print("Inbox, routing, replies, claims, concurrent sends, sessions, history, compact, wait and wake passed")

@@ -2,9 +2,12 @@
 import argparse
 import json
 import sqlite3
+import subprocess
 import sys
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
+
+from delivery import notify, wait_for_mail, wake_lock
 
 
 def address(value):
@@ -102,7 +105,7 @@ def run(db, args):
                 ELSE 'idle' END AS status
             FROM sessions ORDER BY last_seen_utc DESC, address""")]
     inboxes = (args.me, args.me.split(" | ")[0])
-    args.track_peer = args.new and "|" in (args.peer or "")
+    args.track_peer = args.new and args.action == "history" and "|" in (args.peer or "")
     if args.new and not args.track_peer:
         db.execute("""CREATE TABLE IF NOT EXISTS checkpoints (
             address TEXT COLLATE NOCASE NOT NULL, action TEXT NOT NULL,
@@ -114,6 +117,11 @@ def run(db, args):
         args.after = saved[0] if saved else 0
     if args.action == "history":
         return history(db, args, inboxes)
+    if args.action == "wake":
+        return [dict(row) for row in db.execute("""
+            SELECT * FROM messages WHERE recipient = ? AND sender = ? COLLATE NOCASE
+            AND handled_by IS NULL AND id > ? ORDER BY id LIMIT 1""",
+            (args.me, args.peer, args.after))]
     if args.action == "inbox":
         return [dict(row) for row in db.execute("""
             SELECT * FROM messages WHERE recipient IN (?, ?) AND handled_by IS NULL
@@ -141,10 +149,17 @@ def run(db, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.set_defaults(tokens=False, max_tokens=None, compact=False, new=False, peer=None)
+    parser.set_defaults(tokens=False, max_tokens=None, compact=False, new=False, peer=None, wait=None)
     parser.add_argument("--me", required=True, type=address)
     actions = parser.add_subparsers(dest="action", required=True)
     inbox = actions.add_parser("inbox")
+    wake = actions.add_parser("wake", help="Run one local command with a direct message on stdin")
+    wake.add_argument("--from", dest="peer", required=True, type=address)
+    wake.add_argument("command", nargs=argparse.REMAINDER, help="-- executable [arguments...]")
+    wake.set_defaults(new=True)
+    for command in (inbox, wake):
+        command.add_argument("--wait", type=int, required=command is wake,
+                             help="Wait up to 1-86400 seconds for matching mail")
     actions.add_parser("sessions", help="List known callers and last activity")
     actions.add_parser("leave", help="Mark this address offline until its next command")
     past = actions.add_parser("history", help="Read recent sent and received messages")
@@ -169,6 +184,13 @@ def main():
     for command in (send, reply, inbox, past):
         command.add_argument("--tokens", action="store_true", help="Report o200k_base body or page tokens on stderr")
     args = parser.parse_args()
+    if args.wait is not None and not 1 <= args.wait <= 86400:
+        parser.error("--wait must be between 1 and 86400 seconds")
+    if args.action == "wake":
+        if "|" not in args.me or "|" not in args.peer:
+            parser.error("wake requires named --me and --from addresses")
+        if len(args.command) < 2 or args.command[0] != "--":
+            parser.error("wake needs -- followed by a local command")
     if args.action in ("history", "inbox") and not 1 <= args.limit <= 100:
         parser.error("--limit must be between 1 and 100")
     if args.max_tokens is not None and args.max_tokens < 1:
@@ -183,16 +205,32 @@ def main():
             if args.tokens:
                 print(f"body_tokens={size} encoding=o200k_base", file=sys.stderr)
         folder.mkdir(mode=0o700, exist_ok=True)
-        with closing(sqlite3.connect(folder / "board.sqlite3")) as db:
-            with db:
-                result = run(db, args)
+        guard = wake_lock(folder, args.me, args.peer) if args.action == "wake" else nullcontext()
+        with guard, closing(sqlite3.connect(folder / "board.sqlite3")) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS listeners (
+                port INTEGER PRIMARY KEY CHECK (port BETWEEN 1 AND 65535),
+                address TEXT COLLATE NOCASE NOT NULL, model TEXT COLLATE NOCASE,
+                expires REAL NOT NULL)""")
+            if args.wait:
+                result = wait_for_mail(db, args, run)
+            else:
+                with db:
+                    result = run(db, args)
+            if args.action in ("send", "reply"):
+                notify(db, args.to)
             output = render(result, args.compact)
             if args.action in ("history", "inbox") and args.tokens:
                 size = len(tokenizer.encode_ordinary(output))
                 print(f"page_tokens={size} encoding=o200k_base", file=sys.stderr)
             if args.compact:
                 sys.stdout.reconfigure(encoding="utf-8")
-            print(output, flush=True)
+            if args.action == "wake" and result:
+                # The local operator chooses argv. Only stdin contains peer data.
+                child = subprocess.run(args.command[1:], input=json.dumps(result[0]).encode())
+                if child.returncode:
+                    raise SystemExit(child.returncode)
+            else:
+                print(output, flush=True)
             if args.new and args.track_peer and result:
                 with db:
                     db.executemany("INSERT OR IGNORE INTO peer_reads VALUES (?, ?, ?)",
