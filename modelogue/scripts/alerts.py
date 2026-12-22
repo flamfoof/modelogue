@@ -47,7 +47,7 @@ def store(folder, create=False):
         db.execute("""CREATE TABLE IF NOT EXISTS routes (
             address TEXT PRIMARY KEY COLLATE NOCASE, client TEXT NOT NULL, target TEXT NOT NULL, secret TEXT,
             expires REAL NOT NULL, per_hour INTEGER NOT NULL, questions INTEGER NOT NULL, waiting INTEGER,
-            sending REAL)""")
+            sending REAL, unconfirmed INTEGER)""")
         db.execute("CREATE TABLE IF NOT EXISTS sent (target TEXT, at REAL)")
         db.execute("""CREATE TABLE IF NOT EXISTS answers (
             question INTEGER PRIMARY KEY, asker TEXT COLLATE NOCASE, peer TEXT COLLATE NOCASE)""")
@@ -87,7 +87,7 @@ def turn_on(folder, me, hours=HOURS, per_hour=PER_HOUR):
     with store(folder, create=True) as db:
         db.execute("DELETE FROM routes WHERE target=?", (target,))
         db.execute("DELETE FROM answers WHERE asker=?", (me,))
-        db.execute("INSERT OR REPLACE INTO routes VALUES (?, ?, ?, ?, ?, ?, 0, NULL, NULL)",
+        db.execute("INSERT OR REPLACE INTO routes VALUES (?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL)",
                    (me, client, target, secret, time.time() + hours * 3600, per_hour))
     note = {}
     if os.environ.get("CODEX_THREAD_ID") and os.environ.get("CLAUDECODE", os.environ.get(ASSISTANT[1])):
@@ -133,7 +133,7 @@ def check(args):
 
 def release(folder, address, lease):
     with store(folder) as db:
-        db.execute("UPDATE routes SET sending=NULL WHERE address=? AND sending=?", (address, lease))
+        db.execute("UPDATE routes SET sending=NULL, unconfirmed=NULL WHERE address=? AND sending=?", (address, lease))
 
 
 @contextmanager
@@ -152,9 +152,9 @@ def turn(folder, address):
                 # The time limit frees the chat again if this process is killed. The fraction tells holders apart.
                 lease = time.time() + LEASE + random.random() / 1000
                 db.execute("UPDATE routes SET sending=? WHERE address=?", (lease, address))
-                if route["sending"]:
-                    # The last sender never finished, so its alert may not have arrived.
-                    db.execute("UPDATE routes SET waiting=NULL WHERE address=?", (address,))
+                # The last sender never finished, so its own alert may not have arrived. An earlier one did.
+                db.execute("UPDATE routes SET waiting=NULL WHERE address=? AND waiting=unconfirmed", (address,))
+                db.execute("UPDATE routes SET unconfirmed=NULL WHERE address=?", (address,))
                 break
         if time.monotonic() > deadline:
             raise OSError("another alert to that chat is still being sent")
@@ -179,7 +179,7 @@ def reserve(db, mail, route, number):
     if count >= route["per_hour"]:
         return f"not sent: that chat reached its limit of {route['per_hour']} alerts per hour"
     db.execute("INSERT INTO sent VALUES (?, ?)", (route["target"], time.time()))
-    db.execute("UPDATE routes SET waiting=? WHERE address=?", (number, route["address"]))
+    db.execute("UPDATE routes SET waiting=?, unconfirmed=? WHERE address=?", (number, number, route["address"]))
     return None
 
 

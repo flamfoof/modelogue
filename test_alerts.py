@@ -287,6 +287,15 @@ class AlertTest(unittest.TestCase):
         self.now += alerts.LEASE + 1
         self.assertEqual(self.ask()["alert"], "sent")
 
+    def test_a_sender_that_dies_early_does_not_clear_a_confirmed_alert(self):
+        self.both(5)
+        self.ask()
+        with patch.object(alerts, "release", lambda *_: None), alerts.turn(self.folder, B):
+            pass
+        self.now += alerts.LEASE + 1
+        self.assertIn("already", self.ask()["alert"])
+        self.assertEqual(len(self.sent), 1)
+
     def test_a_late_sender_does_not_release_the_turn_of_the_next_one(self):
         self.both(5)
         with alerts.turn(self.folder, B):
