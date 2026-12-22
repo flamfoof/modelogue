@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Bounded, text-only discussion between local Codex and Claude CLIs."""
 import json
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -39,6 +40,9 @@ def ask(address, task, proposal, remaining, context=None, *, turn=None):
             command.extend(["-c", "model_reasoning_effort=" + json.dumps(effort)])
     if model:
         command.extend(["--model", model])
+    program = shutil.which(command[0]) or ""
+    if program.lower().endswith((".cmd", ".bat")):
+        command[0] = program  # Windows only finds .exe files by bare name.
     # A clean working directory avoids project hooks. Files avoid waiting on inherited
     # pipes if a CLI shim times out on Windows.
     with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as sink:
@@ -67,6 +71,8 @@ def ask(address, task, proposal, remaining, context=None, *, turn=None):
         text, usage = event["result"], event["usage"]
         if isinstance(event.get("modelUsage"), dict):
             turn["reported_models"] = list(event["modelUsage"])
+        if type(event.get("total_cost_usd")) in (int, float):
+            turn["reported_cost_usd"] = event["total_cost_usd"]
         keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
     else:
         text, usage = None, None

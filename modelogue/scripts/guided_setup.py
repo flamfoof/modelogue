@@ -225,7 +225,8 @@ def plan_server(client, project, address, explicit, undo):
 def describe_models(name, path, listing, address):
     """Report settings and stale pins. Never start a client to refresh the list."""
     settings = model_settings.resolve(model_settings.load(path), address)
-    lines = [f"model {settings['model'] or 'client default'}, effort {settings['effort'] or 'client default'}"]
+    effort = settings["effort"] or "client default"
+    lines = [f"model {settings['model'] or 'client default'}, {model_settings.profile_of(settings)} profile, effort {effort}"]
     try:
         available = model_settings.catalog(name)
     except ValueError as error:
@@ -307,6 +308,8 @@ def setup(args, ask):
     # Claude Code files project settings under the git root.
     project = next((folder for folder in (project, *project.parents) if (folder / ".git").exists()), project)
     models, efforts = pairs(args.model, "--model"), pairs(args.effort, "--effort")
+    if args.profile:
+        efforts = dict.fromkeys(args.client or CLIENTS, model_settings.PROFILES[args.profile]) | efforts
     names = list(dict.fromkeys(args.client or CLIENTS))
     found = [name for name in names if shutil.which(name)]
     for name in names:
@@ -331,11 +334,12 @@ def setup(args, ask):
         for name in found:
             client = CLIENTS[name].label
             print(f"{client}: " + "\n  ".join(describe_models(name, path, True, f"{client} | {label}")))
-            for choices, kind in ((models, "model"), (efforts, "effort")):
-                extra = ", or default to follow the client" if kind == "model" else ""
-                answer = "" if name in choices else ask(f"{client} {kind} for discussions [Enter keeps it{extra}]: ")
+            for choices, kind, hint in ((models, "model", "an ID, or default to follow the client"),
+                                        (efforts, "profile", f"{', '.join(model_settings.PROFILES)}, or an effort level")):
+                answer = "" if name in choices else ask(f"{client} {kind} for discussions ({hint}) [Enter keeps it]: ")
                 if answer.strip():
                     choices[name] = answer.strip()
+    efforts = {name: model_settings.PROFILES.get(value.lower(), value) for name, value in efforts.items()}
 
     # Validate every choice before the first change.
     steps, addresses = [], {}
@@ -348,8 +352,9 @@ def setup(args, ask):
         steps.append((client.label, *plan_server(client, project, address, explicit, args.undo)))
         if not args.undo and (name in models or name in efforts):
             wanted = models.get(name), efforts.get(name)
-            chosen = model_settings.choose(path, client.label, *wanted)[name]
-            same = chosen == model_settings.load(path).get(name)
+            profiles = model_settings.choose(path, client.label, *wanted)
+            chosen = model_settings.resolve(profiles, client.label)
+            same = profiles == model_settings.load(path)
             text = f"discussion model {chosen['model'] or 'client default'}, effort {chosen['effort'] or 'client default'}"
             if addresses[name].lower() in model_settings.load(path):
                 text += f". {addresses[name]} has its own setting, which takes priority"
@@ -391,6 +396,8 @@ def main(argv=None, ask=None):
     parser.add_argument("--model", action="append", default=[], metavar="CLIENT=ID",
                         help="Pin a listed discussion model, or use default to follow the client")
     parser.add_argument("--effort", action="append", default=[], metavar="CLIENT=LEVEL", help="Discussion effort")
+    parser.add_argument("--profile", choices=list(model_settings.PROFILES),
+                        help="Set low, medium or high effort for every selected client")
     parser.add_argument("--models", action="store_true", help="List each client's cached models and efforts")
     parser.add_argument("--undo", action="store_true", help="Remove what setup added. Mail and settings stay.")
     parser.add_argument("--apply", action="store_true", help="Make the changes without asking")

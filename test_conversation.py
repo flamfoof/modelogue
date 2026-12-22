@@ -146,7 +146,7 @@ class ConversationTest(unittest.TestCase):
             self.assertNotIn("--model", command)
             self.assertEqual(json.load(stdin)["task"], task)
             usage = dict(input_tokens=11, output_tokens=3)
-            if command[0] == "claude":
+            if Path(command[0]).stem == "claude":
                 self.assertEqual(command[command.index("--effort") + 1], "low")
                 usage.update(cache_creation_input_tokens=4, cache_read_input_tokens=7)
                 stdout.write(json.dumps(dict(result="answer", usage=usage)).encode())
@@ -171,7 +171,7 @@ class ConversationTest(unittest.TestCase):
         def client(command, *, stdout, **kwargs):
             requested = command[command.index("--model") + 1]
             usage = dict(input_tokens=5, output_tokens=2)
-            if command[0] == "claude":
+            if Path(command[0]).stem == "claude":
                 self.assertEqual(requested, "opus")
                 self.assertEqual(command[command.index("--effort") + 1], "medium")
                 usage.update(cache_read_input_tokens=0, cache_creation_input_tokens=0)

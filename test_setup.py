@@ -272,6 +272,11 @@ class SetupTest(unittest.TestCase):
         self.run_setup("--apply", "--model", "codex=default")
         self.assertEqual(model_settings.load(self.settings)["codex"], {"model": None, "effort": "low"})
 
+    def test_profile_applies_to_each_client(self):
+        self.run_setup("--apply", "--profile", "balanced", "--effort", "codex=low")
+        self.assertEqual(model_settings.load(self.settings),
+                         {"claude": {"effort": "medium"}, "codex": {"effort": "low"}})
+
     def test_rejected_choice_changes_nothing(self):
         self.catalog("sol")
         self.run_setup("--apply", "--model", "codex=unknown", code=1)
@@ -285,7 +290,7 @@ class SetupTest(unittest.TestCase):
 
     def test_prompts_then_confirms(self):
         self.catalog("sol")
-        answers = {"label": "typed", "Codex model": "sol", "Codex effort": "low", "Apply": "y"}
+        answers = {"label": "typed", "Codex model": "sol", "Codex profile": "Economy", "Apply": "y"}
 
         def ask(prompt):
             return next((v for k, v in answers.items() if k in prompt), "")

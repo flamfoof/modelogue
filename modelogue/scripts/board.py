@@ -257,6 +257,8 @@ def main():
     mode = models.add_mutually_exclusive_group()
     mode.add_argument("--list", action="store_true", help="Show the client's cached models and efforts")
     mode.add_argument("--init", nargs="?", const="current", metavar="ID", help="Pin the client selection or a listed ID")
+    mode.add_argument("--profile", choices=["economy", "balanced", "performance"],
+                      help="Set low, medium or high effort and keep the model")
     models.add_argument("--effort", help="Effort to save with --init")
     chat = actions.add_parser("converse", help="Run a bounded Claude and Codex discussion")
     chat.add_argument("--with", dest="peer", required=True, type=address)
@@ -334,6 +336,9 @@ def main():
                 if args.init is not None:
                     settings = model_settings.initialize(path, args.me, args.init, args.effort)
                 else:
+                    if args.profile:
+                        effort = model_settings.PROFILES[args.profile]
+                        model_settings.save(path, model_settings.choose(path, args.me, None, effort))
                     settings = model_settings.describe(path, args.me, args.list)
                 print(json.dumps(dict(address=args.me, file=str(path), **settings)))
                 return

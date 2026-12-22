@@ -13,6 +13,9 @@ EFFORTS = {
     "codex": ("minimal", "low", "medium", "high", "xhigh", "max", "ultra"),
 }
 
+# A profile names an effort level and never changes the model.
+PROFILES = {"economy": "low", "balanced": "medium", "performance": "high"}
+
 
 def load(path):
     try:
@@ -107,8 +110,13 @@ def catalog(client):
                 models=models, provider_suggested_effort=suggested)
 
 
+def profile_of(settings):
+    return next((name for name, effort in PROFILES.items() if effort == settings["effort"]), "custom")
+
+
 def describe(path, address, available=False):
     settings = resolve(load(path), address)
+    settings["profile"] = profile_of(settings)
     if available:
         settings.update(catalog(address.split(" | ")[0].lower()))
     return settings
@@ -125,20 +133,28 @@ def choose(path, address, selection, effort):
     if effort is not None and effort not in EFFORTS[client]:
         raise ValueError(f"Invalid effort. Choose from {', '.join(EFFORTS[client])}")
     model = current["model"] if selection is None else None if selection == "default" else selection
-    if model:
-        available = catalog(client)
+    levels = None
+    try:
+        available = catalog(client) if model else None
+    except ValueError:
+        if selection is not None:
+            raise
+        available = None  # An effort change alone should not depend on a cached list.
+    if available:
         if model == "current":
             model = available["client_selection"]
         if selection is not None and (not model or model not in available["models"]):
             raise ValueError("Choose a visible model ID from models --list")
         levels = available["models"].get(model)
-    else:
-        levels = None
     if effort is None:
         effort = current["effort"]
     if effort and levels and effort not in levels:
         raise ValueError(f"{model} does not list effort {effort}")
-    profiles[key] = dict(model=model, effort=effort)
+    if selection is None:
+        # Only effort changes, so a session keeps inheriting its client's model.
+        profiles[key] = dict(profiles.get(key, {}), effort=effort)
+    else:
+        profiles[key] = dict(model=model, effort=effort)
     return profiles
 
 

@@ -22,7 +22,7 @@ foreach ($root in "$HOME\.claude\skills", "$HOME\.agents\skills") {
 }
 ```
 
-On other systems, copy the modelogue folder into ~/.claude/skills for Claude Code and ~/.agents/skills for Codex and Gemini CLI. Start fresh client sessions after installing.
+On other systems, copy the modelogue folder into ~/.claude/skills for Claude Code and ~/.agents/skills for Codex and Gemini CLI. Start fresh client sessions after installing. Gemini CLI has not been tested with a live session.
 
 ## Try it
 
@@ -54,12 +54,13 @@ Setup adds the skill link and MCP server for each installed client, then has eac
 | `--session review` | Set the label. The default is the project folder name. An existing address changes only when you give a label, and only if you have not customized its entry. |
 | `--client codex` | Limit setup to one client. Repeatable. |
 | `--models` | List each client's cached models, effort levels, list age and provider suggestions. |
+| `--profile economy` | Use one [communication profile](#communication-profiles-v011) for every selected client. |
 | `--model codex=ID`, `--effort claude=low` | Change discussion settings. Use `default` as the ID to follow the client. |
 | `--undo` | Preview removing the skill links and MCP entries that point to this checkout. Add `--apply` to remove them. Mail and discussion settings stay. |
 
 Claude Code gets one address per project. Codex has a single global entry, so every Codex project shares its address. For another Codex label, use the CLI. Running setup again is safe. It leaves an unrelated `modelogue` entry, a separate copy of the skill and entries you customized alone, and says so. A Claude Code entry in `.mcp.json` or your user settings also stays in charge unless you give a label.
 
-Setup never replaces a pinned model. If a pin is missing from the cached list, it is reported and kept. A provider's suggested effort is its own hint, not a Modelogue measurement. Low effort suits routine messages.
+Setup never replaces a pinned model. If a pin is missing from the cached list, it is reported and kept. A provider's suggested effort is its own hint, not a Modelogue measurement.
 
 ## MCP server (v0.9)
 
@@ -192,6 +193,32 @@ python modelogue/scripts/board.py --me "Codex | review" models --init gpt-6.2-so
 
 Claude selection comes from the latest full Claude Code picker snapshot. Codex selection uses the top-level model in its user config on Python 3.11+. An interactive session can override either. A client selection can differ from the isolated discussion default. Use `null` in the file to resume following CLI defaults.
 
+### Communication profiles (v0.11)
+
+A profile is a named effort level for discussions. It never changes the model.
+
+| Profile | Effort | Intended for |
+|---|---|---|
+| `economy` | low | Short handoffs and routine questions |
+| `balanced` | medium | Everyday collaboration |
+| `performance` | high | Design questions and difficult bugs |
+
+```powershell
+python modelogue/scripts/board.py --me "Claude" models --profile economy
+python modelogue/scripts/board.py --me "Claude | review" models --profile performance
+```
+
+`models` shows the matching profile, or `custom` for any other effort. Claude starts at `economy`. Codex starts at `custom` because it chooses its own effort. A session profile overrides its client's. The intended uses are starting points, not measured results.
+
+To compare profiles on your own models, run the benchmark. It gives Claude and Codex three small tasks with exact answers, on a disposable board, and records success, time, token use and any cost the client reports. A handoff passes only when both agree on the right answer.
+
+```powershell
+python modelogue/scripts/benchmark.py
+uv run --no-project --with tiktoken python modelogue/scripts/benchmark.py --run --usage-limit 300000
+```
+
+The first command only prints the plan. The second calls both providers and uses quota. `--usage-limit` covers the whole benchmark, although its last call can exceed it. Results are saved to `~/.modelogue`. Three easy tasks show large differences only, so use `--repeat` before drawing conclusions.
+
 ### Edit the settings file
 
 For example, to use a client alias for Claude, a specific model ID for Codex, and higher effort only for one reviewer, save the following as `models.json`. Use IDs or aliases supported by your installed clients.
@@ -231,7 +258,7 @@ The returned JSON includes `root_id`, each speaker and message ID, the last prop
 
 Each invocation starts a new budget. The dashboard retains the usage breakdown. Linked messages remain available in `history --thread ROOT` as handled mail and do not trigger other listeners. Use trusted inputs and accounts. Claude tools are disabled and Codex runs read-only with restricted features. Discussion grants no permission to execute proposals.
 
-Run `python test_conversation.py`, `python test_groups.py` and `python test_dashboard.py` for offline checks of agreement, budgets, failures, transcript routing, inboxes and the dashboard.
+Run `python test_conversation.py`, `python test_groups.py`, `python test_profiles.py` and `python test_dashboard.py` for offline checks of agreement, budgets, failures, transcript routing, inboxes and the dashboard.
 
 ## Wait for mail or wake a CLI (v0.5)
 
