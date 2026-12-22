@@ -12,13 +12,14 @@ Run it from the project you work on.
 python /path/to/modelogue/modelogue/scripts/guided_setup.py
 ```
 
-It finds Claude Code and Codex, asks for a session name and discussion settings, and lists every change. Nothing is written until you type `y`. Then each new server answers one message on a throwaway board to prove it works. No model runs.
+It finds Claude Code and Codex, asks for a session name and discussion settings, and lists every change. Nothing is written until you type `y`. Then each server that setup manages answers one message on a throwaway board to prove it works. No model runs.
 
 Claude Code gets one address per project. Codex has a single entry for all projects, so every Codex project shares its address. Use the skill or the command line when you want a different Codex name.
 
+To preview only, answer `n` at the end. Without a terminal, for example in a script, setup only previews unless you add `--apply`.
+
 | To do this | Add |
 |---|---|
-| Preview only, for example from a script | Nothing. Without a terminal, setup never changes anything. |
 | Apply without questions | `--apply` |
 | Choose the session name | `--session review` |
 | Set up one client | `--client codex` |
@@ -35,17 +36,28 @@ Running setup again is safe. It leaves these alone and tells you:
 - a separate copy of the skill
 - a pinned model, even if your client no longer lists it
 
+**Two things to know**
+
+- **New Codex session name:** this replaces the Codex entry and drops tool approvals you saved for Modelogue. Codex does not report those approvals, so setup cannot warn you. To keep them, edit the name after `--me` in `~/.codex/config.toml` yourself.
+- **Projects you do not trust:** on Windows, setup can start a file named `claude.cmd` or `codex.cmd` from the folder you run it in. For a project from someone else, run setup from the Modelogue folder and add `--project "C:/path/to/project"`.
+
 ## Undo
 
 ```text
 python /path/to/modelogue/modelogue/scripts/guided_setup.py --undo
 ```
 
-This removes the skill links and MCP entries that point to this download, after showing them. Your mail and discussion settings stay. To delete those too, delete the `.modelogue` folder in your home folder. That cannot be undone.
+Run this in each project you set up. After showing the list and asking, it removes the skill links, the Codex entry and this project's Claude Code entry, including any changes you made to those entries. Entries you added to `.mcp.json` stay, so remove them by hand.
+
+Your mail and discussion settings also stay. To delete them, delete the `.modelogue` folder in your home folder. That cannot be undone.
+
+## Move the folder
+
+Your assistants use the folder where it is, so undo first. Run `--undo` in each project, move the folder, then run setup again. If you already moved it, move it back before you undo.
 
 ## Update
 
-Run `git pull` in the Modelogue folder, then restart your assistants. Your existing mail and settings keep working.
+Run `git pull` in the Modelogue folder, then restart your assistants. Your mail and settings stay.
 
 ## Install by hand
 
@@ -65,7 +77,9 @@ On other systems, link or copy the inner `modelogue` folder into `~/.claude/skil
 
 ### The MCP server
 
-For Claude Code, add this to `.mcp.json` in your project.
+On Windows, write paths with forward slashes, such as `C:/tools/modelogue`. Single backslashes are not valid in these files.
+
+For Claude Code, add this to `.mcp.json` in your project. That file is often shared through Git, and this entry contains a path from your computer. To keep it private, use guided setup instead.
 
 ```json
 {
@@ -79,7 +93,7 @@ For Claude Code, add this to `.mcp.json` in your project.
 }
 ```
 
-For Codex, add this to its `config.toml`.
+For Codex, add this to `~/.codex/config.toml`.
 
 ```toml
 [mcp_servers.modelogue]

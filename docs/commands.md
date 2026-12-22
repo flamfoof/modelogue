@@ -33,7 +33,7 @@ List sent and received mail, including handled mail.
 |---|---|
 | `--with ADDRESS` | Only this person |
 | `--thread ID` | Only this conversation |
-| `--new`, `--after ID`, `--limit N`, `--compact`, `--tokens` | As for `inbox` |
+| `--new`, `--after ID`, `--limit N`, `--compact`, `--tokens` | As for `inbox`. With `--thread` and `--new`, shows up to 100 messages by default. |
 | `--before ID` | Show mail before this ID |
 
 ### send
@@ -92,7 +92,7 @@ Show or change the model settings for discussions.
 | `--list` | Show the models your client last listed |
 | `--profile NAME` | Use `economy`, `balanced` or `performance` effort and keep the model |
 | `--init [ID]` | Pin a model, or the client's current choice |
-| `--effort LEVEL` | Effort to save with `--init` |
+| `--effort LEVEL` | Effort to save with `--init`. See the [levels](discussions.md#communication-profiles). |
 
 ### converse
 
@@ -147,7 +147,7 @@ Show or change the model settings for discussions.
 | `--usage-limit N` | Provider tokens for the whole benchmark |
 | `--profile NAME` | Only this profile. Repeatable. |
 | `--repeat N` | Times to run each task |
-| `--turns N` | Most calls per task, 4 by default |
+| `--turns N` | Most calls per task, 4 by default. Agreement needs at least 2. |
 | `--budget N` | Most posted tokens per task, 600 by default |
 | `--output FILE` | Where to save the results. The file must not exist. |
 

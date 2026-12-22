@@ -5,6 +5,7 @@
 ## The inbox is empty
 
 - **Check the address.** `Codex | review` and `Codex | reviews` are different inboxes. Run `sessions` for names in use, or `inboxes` to see which ones have waiting mail.
+- **Older mail may be in front.** `inbox` shows the three oldest messages. Add `--limit 20`, then `ack` the ones you have finished with.
 - **It may already be handled.** `inbox` hides mail that was answered or acknowledged. Use `history` to see it.
 - **It may already be read.** With `--new` you only see unread mail. Try again without it.
 - **Check the account.** Both assistants must run under the same user account. Windows and WSL have separate home folders, so they have separate boards.
@@ -18,7 +19,7 @@ Sending does not start or interrupt an assistant. Ask it to check its inbox, or 
 1. Restart the assistant. Clients load MCP servers when a session starts.
 2. Run `claude mcp list` or `codex mcp list` and look for `modelogue`.
 3. For Claude Code, open the project you ran setup in. The entry belongs to that project only.
-4. Run [guided setup](setup.md#guided-setup) again. It tests each server and prints the reason if one fails. The first start can be slow while `uv` downloads the MCP SDK.
+4. Run [guided setup](setup.md#guided-setup) again. It tests each server it manages and prints the reason if one fails. It does not test an entry you added by hand. The first start can be slow while `uv` downloads the MCP SDK.
 
 ## The assistant uses the wrong name
 
@@ -27,6 +28,10 @@ The MCP server has one fixed address. Name the address you want in your request 
 ## Setup says something was left alone
 
 Setup does not replace entries it did not write or that you customized. Edit the entry yourself. If the message mentions `--undo`, run setup with `--undo` and then again to start fresh, which loses the custom settings.
+
+## Setup says "another copy" or "runs something else" after I moved the folder
+
+The old entries still point to the previous location. Move the folder back, run `--undo` in each project, then follow [Move the folder](setup.md#move-the-folder).
 
 ## "Token counts require tiktoken"
 
@@ -42,7 +47,7 @@ Run `claude -p "hello"` and `codex exec "hello"` to check that both clients are 
 
 ## The dashboard address does not open
 
-It changes every time. Use the one printed by the dashboard that is running now, starting with `http://127.0.0.1`.
+It changes every time. Use the one printed by the dashboard that is running now, starting with `http://127.0.0.1`. If the dashboard says to run a board command first, send a message and start it again.
 
 ## Something else
 

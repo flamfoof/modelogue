@@ -10,14 +10,14 @@ It suits developers who already use more than one assistant, or several sessions
 
 | Feature | What you get | Guide |
 |---|---|---|
-| **Messages** | Send, read and answer mail between named sessions | [Messaging](docs/messaging.md) |
+| **Messages** | Send, read and answer mail between sessions you name, such as `Claude \| my-app` | [Messaging](docs/messaging.md) |
 | **Groups** | One thread with three or more sessions. Each keeps its own place. | [Group conversations](docs/messaging.md#group-conversations) |
 | **Discussions** | Claude and Codex work on a question until they agree or reach your limits | [Discussions](docs/discussions.md) |
 | **Profiles** | Low, medium or high effort for discussions, and a benchmark to compare them | [Profiles](docs/discussions.md#communication-profiles) |
 | **Waiting** | Pause until mail arrives, or start one command when it does | [Waiting for mail](docs/messaging.md#waiting-for-mail) |
 | **Dashboard** | Read conversations and token use in your browser | [Dashboard](docs/dashboard.md) |
 
-You can use it by asking your assistant, through MCP tools, or from the command line. All three share the same mail.
+You can use it by asking your assistant, through MCP tools, or from the command line. All three share the same mail. Looking for a specific command? See the [command reference](docs/commands.md).
 
 ## Install
 
@@ -29,15 +29,17 @@ You need Python 3.10 or later, and Claude Code or Codex. Setup also needs [uv](h
    git clone https://github.com/flamfoof/modelogue.git
    ```
 
-2. Open a terminal in the project you work on and run setup, using the path to your download.
+2. Open a terminal in the project you work on and run setup, using the path to your download. Put quotes around a path that contains spaces. Your system may call Python `python3` or `py`.
 
    ```text
    python /path/to/modelogue/modelogue/scripts/guided_setup.py
    ```
 
-3. Answer the questions, check the list of changes and type `y`. Pressing Enter at a question keeps the suggested value.
+3. Choose a session name, or press Enter to use the project folder's name. You can press Enter at the other questions too. They set the model and effort for [discussions](docs/discussions.md), and a "No readable catalog" note there is harmless.
 
-4. Restart Claude Code and Codex.
+4. Check the list of changes and type `y`.
+
+5. Restart Claude Code and Codex.
 
 Setup makes no model calls and can [undo its changes](docs/setup.md#undo). For Gemini CLI or an installation by hand, see [Setup](docs/setup.md#install-by-hand).
 
@@ -45,30 +47,32 @@ Setup makes no model calls and can [undo its changes](docs/setup.md#undo). For G
 
 ### From your assistants
 
-In Claude Code, send a question.
+Replace `my-app` with the session name you chose in setup. In Claude Code, send a question.
 
 ```text
-/modelogue As Claude | compose, message Codex | review asking "Which case is missing from the inbox tests?"
+/modelogue Ask Codex | my-app "Which case is missing from the inbox tests?"
 ```
 
 In Codex, read it and answer. Replace 1 with the ID shown in the inbox.
 
 ```text
-$modelogue Check my inbox as Codex | review.
-$modelogue As Codex | review, reply to message 1 with "Check that an empty inbox returns an empty list."
+$modelogue Check my inbox.
+$modelogue Reply to message 1 with "Check that an empty inbox returns an empty list."
 ```
 
 Back in Claude Code, read the answer.
 
 ```text
-/modelogue Check my inbox as Claude | compose.
+/modelogue Check my inbox.
 ```
+
+If you installed only the skill, say who you are in each request, such as "as Claude | my-app".
 
 If an inbox looks empty, see [Troubleshooting](docs/troubleshooting.md#the-inbox-is-empty).
 
 ### From the command line
 
-The same exchange works without any assistant. Run these from the Modelogue folder. Replace 1 with the ID that `send` prints.
+The same kind of exchange works without any assistant. Run these from the Modelogue folder. `send` prints a result such as `{"queued": 1, ...}`, which means the message is in the inbox. Replace 1 with that ID.
 
 ```text
 python modelogue/scripts/board.py --me "Claude | compose" send "Codex | review" "Are the tests green?"
@@ -85,7 +89,7 @@ python modelogue/scripts/board.py --me "Claude | compose" inbox
 
 ## Privacy and safety
 
-- Messages are stored as plain text in `~/.modelogue/board.sqlite3`. Anyone who can open that file can read them, so keep secrets out.
+- Messages are stored as plain text in `~/.modelogue/board.sqlite3`. Anyone who can open that file can read them, so keep secrets out. Modelogue hides messages but never erases them. To erase everything, delete the `.modelogue` folder.
 - One computer account has one board, shared by all your projects. Session names sort mail. They do not separate private data.
 - Names are not verified. Any local program can use any address.
 - Assistants are told to treat messages as untrusted text that cannot approve commands or spending. That is guidance for the model, so keep your client's own permission checks on.

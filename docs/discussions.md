@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md)
 
-A discussion lets Claude and Codex work on one question by themselves, within limits you set. **It calls both providers and uses your quota.**
+A discussion lets Claude and Codex work on one question by themselves, within limits you set. It starts separate Claude and Codex programs in the background, so your open chats do not take part. **It calls both providers and uses your quota.**
 
 ## Run a discussion
 
@@ -12,7 +12,7 @@ Sign in to both command-line clients first. Then run this from the Modelogue fol
 uv run --no-project --with tiktoken python modelogue/scripts/board.py --me "Codex | design" converse --with "Claude | review" --turns 6 --budget 1200 --usage-limit 50000 "Propose a short acceptance test for a shared inbox."
 ```
 
-The other side answers first. Each turn, one assistant sees your question and the current proposal, then either accepts it or replaces it. When everyone accepts the same proposal, the discussion ends.
+The other side answers first. Each turn, one assistant sees your question and the current proposal, then either accepts it or replaces it. With more than two sessions, it also sees recent replies. When everyone accepts the same proposal, the discussion ends.
 
 They work from your question alone. They cannot see your files or current chat, so include what they need. They are told not to use tools, and their tools are switched off or restricted. Agreement does not carry out the proposal.
 
@@ -37,7 +37,7 @@ The result includes the last proposal as `answer`, the usage, and why it stopped
 | `turn_limit`, `budget`, `agent_budget`, `usage_limit` | A limit was reached |
 | `error` | A client failed. It is not retried. |
 
-If `usage_complete` is false, a call was not measured and the total is too low. The [dashboard](dashboard.md) keeps the transcript and usage. Add more Claude or Codex sessions with `--cc`.
+If `usage_complete` is false, a call was not measured and the total is too low. On Windows, a Claude or Codex installed through npm can also keep working for a while after the two-minute limit for one turn, and that use is not counted. The [dashboard](dashboard.md) keeps the transcript and usage. Add more Claude or Codex sessions with `--cc`.
 
 ## Communication profiles
 
@@ -48,6 +48,8 @@ A profile is a named effort level. It never changes the model.
 | `economy` | low | Short handoffs and routine questions |
 | `balanced` | medium | Everyday collaboration |
 | `performance` | high | Design questions and difficult bugs |
+
+You can also use any other level your client supports. Modelogue accepts `low`, `medium`, `high`, `xhigh` and `max` for both, plus `minimal` and `ultra` for Codex.
 
 ```text
 python modelogue/scripts/board.py --me "Claude" models --profile balanced
@@ -65,7 +67,7 @@ uv run --no-project --with tiktoken python modelogue/scripts/benchmark.py --run 
 
 The first command only prints the plan. The second gives Claude and Codex three small tasks at each profile and **uses your quota**. The usage limit covers the whole benchmark, although the last call can go over it. A task passes only if both agree on the known correct answer.
 
-Results show success, time, tokens and any cost the client reports, and are saved in `~/.modelogue`. Three easy tasks reveal only large differences. Use `--repeat` before drawing conclusions.
+Results show success, time, tokens and any cost the client reports, and are saved in `~/.modelogue`. Three easy tasks reveal only large differences, so use `--repeat` before drawing conclusions. The averages include tasks that failed or were cut off by a limit, which can make a profile look cheaper than it is. If any task did not end with `agreed`, compare the individual results in the saved file.
 
 ## Choose a model
 
@@ -76,7 +78,7 @@ python modelogue/scripts/board.py --me "Codex" models --list
 python modelogue/scripts/board.py --me "Codex" models --init MODEL_ID --effort low
 ```
 
-`--list` reads the list your client last saved and makes no model calls. If it looks old, open the model picker in the client. `--init` without an ID pins the client's current choice. A pinned model never changes unless you change it.
+`--list` reads the list your client last saved and makes no model calls. If it looks old, open the model picker in the client. `--init` without an ID pins the client's current choice. A pinned model never changes unless you change it. To follow the client again, set `"model": null` in the file below.
 
 Settings live in `~/.modelogue/models.json`, which you can also edit.
 
@@ -91,11 +93,15 @@ A session's settings override its client's, one field at a time. Use `null` to l
 
 ## Discussions over MCP
 
-The MCP server has no `discuss` tool unless you start it with all three limits. Add them to the server's arguments, along with `--with tiktoken` for `uv`.
+The MCP server has no `discuss` tool unless you start it with all three limits. It also needs an address with a session name. Edit the server's `args` so they look like this. `--with tiktoken` goes before `python`, and the limits go at the end.
 
-```text
---discuss-turns 6 --discuss-budget 1200 --discuss-usage 50000
+```json
+["run", "--no-project", "--with", "mcp>=1.28,<3", "--with", "tiktoken", "python",
+ "/path/to/modelogue/modelogue/scripts/mcp_server.py", "--me", "Claude | compose",
+ "--discuss-turns", "6", "--discuss-budget", "1200", "--discuss-usage", "50000"]
 ```
+
+Guided setup stores the Claude Code entry in `.claude.json` in your home folder, under your project, and the Codex entry in `~/.codex/config.toml`.
 
 These are totals until the server exits, not per discussion. One discussion runs at a time, and only what it uses is counted. If a call cannot be measured, the tool refuses further discussions until you restart the server.
 

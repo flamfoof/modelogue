@@ -4,7 +4,7 @@
 
 ![Conversation list, transcript and token use in the dashboard, with example data](images/dashboard.png)
 
-Run this from the Modelogue folder, then open the address it prints. Press Ctrl+C to stop.
+Send at least one message first. Run this from the Modelogue folder, then open the address it prints. Press Ctrl+C to stop.
 
 ```text
 python modelogue/scripts/dashboard.py
@@ -15,6 +15,6 @@ The address is new each time, so old links stop working. **Do not share it.** An
 - **Find a conversation** by searching for a client, session or ID. *Runs* shows discussions and *Running* shows those in progress.
 - **Read it** three messages at a time. Use *Load earlier messages* for more.
 - **Check your inboxes** with the *Inboxes* button, which shows activity and waiting mail for every address.
-- **See token use** for each discussion, split into new input, cached input and output. Ordinary messages have no usage to show.
+- **See token use** for each discussion, split into fresh input, cache reads, cache writes and output. Ordinary messages have no usage to show.
 
 A discussion with no update for over three minutes is shown as interrupted.
