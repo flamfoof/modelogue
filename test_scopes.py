@@ -120,7 +120,9 @@ class ScopeTest(unittest.TestCase):
             place = self.place(self.repo(f"form{i}", url))
             self.assertNotIn(place, places)
             places.append(place)
-        same = ["git@host:/Team/app", "ssh://git@HOST:22/Team/app.git/", "ssh://host/Team/app"]
+        for i, url in enumerate(["git@host:Team/app", "https://host/Team/app"]):
+            self.assertNotIn(self.place(self.repo(f"bare{i}", url)), places)
+        same = ["git@host:/Team/app.git", "ssh://git@HOST:22/Team/app.git/", "ssh://host/Team/app.git"]
         self.assertEqual({self.place(self.repo(f"same{i}", url)) for i, url in enumerate(same)}, {places[3]})
 
     def test_worktrees_share_and_submodules_do_not(self):

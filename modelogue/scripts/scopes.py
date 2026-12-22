@@ -97,13 +97,14 @@ def remote(git):
         user, host, path = short.groups()
         # Without a leading slash, the path starts in the user's home folder on an ordinary server.
         scheme, port = "ssh" if path.startswith("/") else "home", None
-    name = path.strip("/").removesuffix(".git").strip("/")
+    name = path.strip("/")
     if not host or not name:
         return None
     host = host.lower()
     if host in SERVICES and not port:
-        return f"{host}/{name}".lower()
-    # Nothing is known about other servers, so two forms of an address may be two repositories.
+        return f"{host}/{name.removesuffix('.git')}".lower()
+    # Nothing is known about other servers, so two forms of an address may be two repositories. Even
+    # "app" and "app.git" can both exist.
     if scheme == "home":
         return f"{user + '@' if user else ''}{host}:{name}"
     user = f"{user}@" if user and user != "git" else ""
@@ -150,7 +151,7 @@ def project_place(folder, git):
         key = hashlib.sha256(address.encode()).hexdigest()[:32] if address else secrets.token_hex(16)
         origin = address
     root = git.parent if git.name == ".git" else folder
-    name, detail = (origin.rsplit("/", 1)[-1], origin) if origin else (root.name, str(root))
+    name, detail = (re.split("[/:]", origin)[-1].removesuffix(".git"), origin) if origin else (root.name, str(root))
     return Place(home() / "inboxes" / key, "project", name, detail, origin, git)
 
 

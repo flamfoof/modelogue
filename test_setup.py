@@ -384,10 +384,13 @@ class SetupTest(unittest.TestCase):
         self.assertNotIn("does not follow", self.run_setup("--apply"))
         original = self.commands()["codex"][1:]
         tied = [dict(cwd=str(self.root)), dict(args=["--directory=x", *original]),
-                dict(args=[*original[:-2], f"--folder={self.root}"]), dict(args=[*original[:-1], str(self.project)])]
+                dict(args=[*original[:-2], f"--folder={self.root}"]), dict(args=[*original[:-1], str(self.project)]),
+                dict(args=[*original[:-1], ".."])]
         for change in tied:
             self.edit_entries(lambda entry: entry.update(dict(args=original, cwd=None) | change), "codex")
             self.assertIn("Codex: this MCP entry does not follow the open folder", self.run_setup("--apply"), change)
+        self.edit_entries(lambda entry: entry["args"].__setitem__(-1, str(self.project / "nested")), "claude")
+        self.assertIn("Claude: this MCP entry does not follow", self.run_setup("--apply"))
         # Claude has one entry per project, so naming that project is fine.
         self.edit_entries(lambda entry: entry["args"].__setitem__(-1, str(self.project)), "claude")
         self.assertNotIn("Claude: this MCP entry does not follow", self.run_setup("--apply"))

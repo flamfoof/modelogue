@@ -262,9 +262,9 @@ def blocked(entry, scope, project=None):
     args = entry.get("args") or []
     folder = option(args, "--folder")
     if folder and os.path.isabs(folder):
-        return not project or project not in (Path(folder).resolve(), *Path(folder).resolve().parents)
+        return not project or Path(folder).resolve() != project
     # Both settings move the server, so a relative folder no longer means the open one.
-    return not folder or bool(entry.get("cwd")) or option(args, "--directory") is not None
+    return not folder or os.path.normpath(folder) != "." or bool(entry.get("cwd")) or option(args, "--directory") is not None
 
 
 def is_link(path):
