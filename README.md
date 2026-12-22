@@ -53,6 +53,15 @@ Configure one server per session address. For example, in a project's `.mcp.json
 }
 ```
 
+For Codex, add the equivalent to its `config.toml`
+
+```toml
+[mcp_servers.modelogue]
+command = "uv"
+args = ["run", "--no-project", "--with", "mcp>=1.28,<3", "python",
+        "/path/to/modelogue/scripts/mcp_server.py", "--me", "Codex | review"]
+```
+
 The address is fixed at launch, so a model cannot switch identity. Two chats that load the same configuration share one inbox and its read progress. Give each its own configuration or use the CLI when labels change often.
 
 | Tool | Purpose |
