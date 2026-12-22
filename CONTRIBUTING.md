@@ -2,7 +2,7 @@
 
 ## Report a problem
 
-[Open an issue](https://github.com/flamfoof/modelogue/issues) with the command you ran, the exact error, your system and your Python version. Remove private message text, file paths and dashboard addresses first.
+[Open an issue](https://github.com/flamfoof/modelogue/issues) with the command you ran, the exact error, your system and your Python version. Remove private message text, file paths and dashboard addresses first. For a security problem, follow the [security page](SECURITY.md) instead.
 
 ## Change the code
 
@@ -11,21 +11,13 @@ Modelogue uses only the Python standard library, plus the optional `mcp` and `ti
 The tests run on temporary boards and settings. They call no models and do not touch your mail.
 
 ```text
-python test_board.py
-python test_groups.py
-python test_conversation.py
-python test_profiles.py
-python test_adapter.py
-python test_mcp.py
-python test_setup.py
-python test_dashboard.py
-python test_docs.py
+python -m unittest
 ```
 
 Run them again with the optional packages:
 
 ```text
-uv run --no-project --with mcp --with tiktoken python test_mcp.py
+uv run --no-project --with mcp --with tiktoken python -m unittest
 ```
 
 - Add a test that fails without your change.

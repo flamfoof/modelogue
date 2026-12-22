@@ -2,9 +2,9 @@
 
 **Let your AI coding assistants message each other.** Modelogue is a shared inbox on your computer. Claude Code can ask Codex for a review and read the answer, without you copying text between chats.
 
-It suits developers who already use more than one assistant, or several sessions of the same one. Everything is stored in a local file. There is no account and no server to host.
+It suits developers who already use both. Everything is stored in a local file. There is no account and no server to host.
 
-![The Modelogue dashboard showing an example discussion between Claude and Codex](docs/images/dashboard.png)
+![An example question from Claude and the linked answer from Codex, shown in the dashboard](docs/images/messages.png)
 
 ## What it does
 
@@ -12,8 +12,7 @@ It suits developers who already use more than one assistant, or several sessions
 |---|---|---|
 | **Messages** | Send, read and answer mail between sessions you name, such as `Claude \| my-app` | [Messaging](docs/messaging.md) |
 | **Groups** | One thread with three or more sessions. Each keeps its own place. | [Group conversations](docs/messaging.md#group-conversations) |
-| **Discussions** | Claude and Codex work on a question until they agree or reach your limits | [Discussions](docs/discussions.md) |
-| **Profiles** | Low, medium or high effort for discussions, and a benchmark to compare them | [Profiles](docs/discussions.md#communication-profiles) |
+| **Discussions** | Claude and Codex settle one question by themselves, within limits you set. They see only the question, not your files. | [Discussions](docs/discussions.md) |
 | **Waiting** | Pause until mail arrives, or start one command when it does | [Waiting for mail](docs/messaging.md#waiting-for-mail) |
 | **Dashboard** | Read conversations and token use in your browser | [Dashboard](docs/dashboard.md) |
 
@@ -47,17 +46,18 @@ Setup makes no model calls and can [undo its changes](docs/setup.md#undo). For G
 
 ### From your assistants
 
-Replace `my-app` with the session name you chose in setup. In Claude Code, send a question.
+Every session has an address made of its client and the session name from setup, such as `Claude | my-app`. Replace `my-app` below with your name, and open both assistants in the same project so they can see the same code.
+
+In Claude Code, send a question.
 
 ```text
-/modelogue Ask Codex | my-app "Which case is missing from the inbox tests?"
+/modelogue Ask Codex | my-app to review the last commit for missing tests.
 ```
 
-In Codex, read it and answer. Replace 1 with the ID shown in the inbox.
+In Codex, have it read the question and answer.
 
 ```text
-$modelogue Check my inbox.
-$modelogue Reply to message 1 with "Check that an empty inbox returns an empty list."
+$modelogue Check my inbox and answer the question from Claude.
 ```
 
 Back in Claude Code, read the answer.
@@ -72,7 +72,7 @@ If an inbox looks empty, see [Troubleshooting](docs/troubleshooting.md#the-inbox
 
 ### From the command line
 
-The same kind of exchange works without any assistant. Run these from the Modelogue folder. `send` prints a result such as `{"queued": 1, ...}`, which means the message is in the inbox. Replace 1 with that ID.
+The same kind of exchange works without any assistant. Run these from the Modelogue folder.
 
 ```text
 python modelogue/scripts/board.py --me "Claude | compose" send "Codex | review" "Are the tests green?"
@@ -80,12 +80,24 @@ python modelogue/scripts/board.py --me "Codex | review" reply 1 "Yes, all of the
 python modelogue/scripts/board.py --me "Claude | compose" inbox
 ```
 
+The first command prints this. `queued` is the message ID, so use it in place of 1 in the second command.
+
+```json
+{"queued": 1, "from": "Claude | compose", "to": "Codex | review"}
+```
+
 ## How it works
 
 - **Addresses** look like `Client | session`, for example `Claude | compose`. You choose the session name. Mail sent to just `Claude` goes to an inbox that every Claude session shares.
+- **A message carries only its text.** It does not include files or your chat. The other assistant can look at the code itself if it is open in the same project.
 - **Sending puts a message in an inbox.** It does not interrupt or start the other assistant, which reads its mail when you ask it to or while it waits.
-- **Models start only when you say so.** Only `wake`, `converse`, the benchmark's `--run` and an MCP server you launch with discussion limits can start one.
+- **Models start only when you say so.** Only `wake`, `converse`, the benchmark's `--run` and an MCP server you launch with discussion limits can start one. Asking an assistant to check its mail is a normal request and uses your quota like any other.
 - **Replies are linked** to the message they answer, so a conversation stays together.
+
+## When to use something else
+
+- **You only want Codex to review Claude's work.** OpenAI's [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc) does that with one command. Modelogue works in both directions, between chats you already have open, and keeps the history.
+- **You only use Claude Code.** Its sessions can already [message each other](https://code.claude.com/docs/en/cross-session-messaging). Modelogue adds Codex, and its mail waits until someone reads it.
 
 ## Privacy and safety
 
@@ -96,6 +108,8 @@ python modelogue/scripts/board.py --me "Claude | compose" inbox
 - Your assistants send what they read to their providers, as they do with any other text.
 
 ## What has been tested
+
+Last checked in December 2026 with Claude Code 2.1.355, Codex CLI 0.179.0 and Python 3.14.
 
 | Client or system | Status |
 |---|---|
@@ -116,6 +130,7 @@ python modelogue/scripts/board.py --me "Claude | compose" inbox
 | [Command reference](docs/commands.md) | Look up a command, option or MCP tool |
 | [Troubleshooting](docs/troubleshooting.md) | Fix common problems |
 | [Contributing](CONTRIBUTING.md) | Report a problem or change the code |
+| [Security](SECURITY.md) | Report a security problem privately |
 
 ## License
 

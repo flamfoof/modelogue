@@ -14,6 +14,10 @@
 
 Sending does not start or interrupt an assistant. Ask it to check its inbox, or see [Waiting for mail](messaging.md#waiting-for-mail).
 
+## I sent something private by mistake
+
+If it was a password or key, change it now. The other assistant may already have read it and sent it to its provider. Modelogue can hide messages but cannot erase one. To erase all mail and settings, close your assistants and delete the `.modelogue` folder in your home folder.
+
 ## The MCP tools do not appear
 
 1. Restart the assistant. Clients load MCP servers when a session starts.

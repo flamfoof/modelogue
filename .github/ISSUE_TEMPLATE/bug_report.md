@@ -14,5 +14,5 @@ Remove private message text, file paths and dashboard addresses before posting.
 **Setup**
 - System:
 - Python version:
-- Modelogue version or commit:
+- Modelogue version (from `git describe --tags`):
 - Client and version, such as Claude Code or Codex:

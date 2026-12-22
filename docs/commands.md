@@ -4,6 +4,12 @@
 
 Run commands from the Modelogue folder. Results are printed as JSON.
 
+| Field | Meaning |
+|---|---|
+| `queued` | ID of the message you just sent |
+| `reply_to` | ID of the message this one answers, or `null` |
+| `handled_by` | Session that answered or acknowledged it, or `null` |
+
 ## Board commands
 
 ```text
@@ -31,7 +37,7 @@ List sent and received mail, including handled mail.
 
 | Option | Effect |
 |---|---|
-| `--with ADDRESS` | Only this person |
+| `--with ADDRESS` | Only mail with this session |
 | `--thread ID` | Only this conversation |
 | `--new`, `--after ID`, `--limit N`, `--compact`, `--tokens` | As for `inbox`. With `--thread` and `--new`, shows up to 100 messages by default. |
 | `--before ID` | Show mail before this ID |

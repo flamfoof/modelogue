@@ -41,6 +41,13 @@ Running setup again is safe. It leaves these alone and tells you:
 - **New Codex session name:** this replaces the Codex entry and drops tool approvals you saved for Modelogue. Codex does not report those approvals, so setup cannot warn you. To keep them, edit the name after `--me` in `~/.codex/config.toml` yourself.
 - **Projects you do not trust:** on Windows, setup can start a file named `claude.cmd` or `codex.cmd` from the folder you run it in. For a project from someone else, run setup from the Modelogue folder and add `--project "C:/path/to/project"`.
 
+## Approval prompts
+
+Your assistant may ask before each Modelogue call. Reading mail is reasonable to allow. Keep the prompt for `send`, `reply` and `discuss`, because they act on your behalf or use quota.
+
+- **Claude Code:** allow `mcp__modelogue__inbox`, `mcp__modelogue__history` and `mcp__modelogue__sessions` in your [permission settings](https://code.claude.com/docs/en/permissions).
+- **Codex:** choose to always allow the tool when it asks.
+
 ## Undo
 
 ```text
@@ -57,7 +64,7 @@ Your assistants use the folder where it is, so undo first. Run `--undo` in each 
 
 ## Update
 
-Run `git pull` in the Modelogue folder, then restart your assistants. Your mail and settings stay.
+Run `git pull` in the Modelogue folder, then restart your assistants. Your mail and settings stay. To see your version, run `git describe --tags` there. Changes are listed under [Releases](https://github.com/flamfoof/modelogue/releases).
 
 ## Install by hand
 
@@ -79,7 +86,7 @@ On other systems, link or copy the inner `modelogue` folder into `~/.claude/skil
 
 On Windows, write paths with forward slashes, such as `C:/tools/modelogue`. Single backslashes are not valid in these files.
 
-For Claude Code, add this to `.mcp.json` in your project. That file is often shared through Git, and this entry contains a path from your computer. To keep it private, use guided setup instead.
+For Claude Code, add this to `.mcp.json` in your project. That file is often shared through Git, and this entry contains a path from your computer. To keep it private, use guided setup instead. Claude Code asks you to approve the server the first time you open the project.
 
 ```json
 {
