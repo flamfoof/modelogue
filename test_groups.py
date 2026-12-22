@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Exercise group threads through the CLI without touching live mail."""
 import json
 import os

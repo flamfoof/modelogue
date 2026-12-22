@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 "use strict";
 const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString("en-US");

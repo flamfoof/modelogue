@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Loopback notifications are hints. Mail stays in SQLite."""
 import hashlib
 import os

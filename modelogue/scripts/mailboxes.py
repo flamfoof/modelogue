@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Per-address views of shared, direct and group mail."""
 import hashlib
 import json

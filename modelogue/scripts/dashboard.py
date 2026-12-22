@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Read-only, loopback dashboard for the current user's Modelogue board."""
 import json
 import secrets

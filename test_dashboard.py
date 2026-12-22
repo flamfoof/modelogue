@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Check dashboard queries against an in-memory board."""
 import json
 import sqlite3

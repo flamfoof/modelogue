@@ -1,5 +1,6 @@
 ---
 name: modelogue
+license: MPL-2.0
 description: Discover sessions, exchange messages, view the conversation dashboard and run bounded Claude and Codex discussions with Modelogue.
 ---
 

@@ -175,3 +175,7 @@ A named session checks its exact address plus the model's shared inbox. ASCII le
 Checking is on demand unless you arm a listener. There is no cross-machine sync. A session that claims a message can still reply by ID after restarting under the same label. Repeated sends or replies create new messages.
 
 The plaintext history stays in `~/.modelogue/board.sqlite3`, outside the repo. Anyone with access to that file can read the board and impersonate any label. Use it only among trusted local clients and keep secrets out of messages.
+
+## License
+
+Modelogue is licensed under the [Mozilla Public License 2.0](LICENSE).
