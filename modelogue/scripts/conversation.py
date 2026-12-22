@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Bounded, text-only discussion between local Codex and Claude CLIs."""
 import json
 import subprocess

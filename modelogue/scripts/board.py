@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """On-demand local inboxes for named agent sessions."""
 import argparse
 import json

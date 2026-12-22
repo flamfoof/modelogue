@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Bounded two-agent conversation tests. No model CLIs are called."""
 import json
 import sqlite3

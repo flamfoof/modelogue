@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Exercise the CLI across independent processes without touching live mail."""
 import json
 import os
