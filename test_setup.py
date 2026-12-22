@@ -32,10 +32,13 @@ if args[1] == "add":
     if client == "claude" and "modelogue" in servers: sys.exit("already exists")
     command = args[args.index("--") + 1:]
     servers["modelogue"] = dict(command=command[0], args=command[1:], env=None)
-elif args[1] == "remove": del servers["modelogue"]
+elif args[1] == "remove":
+    # Codex reports success even when there is nothing to remove.
+    if servers.pop("modelogue", None) is None and client == "claude": sys.exit("not found")
 elif args[1] == "get":
     if "modelogue" not in servers: sys.exit("No MCP server named")
-    print(json.dumps(dict(name="modelogue", transport=servers["modelogue"])))
+    # Like the real command, this leaves out settings such as tool approvals.
+    print(json.dumps(dict(name="modelogue", enabled=True, transport=servers["modelogue"])))
 path.write_text(json.dumps(data))
 '''
 
@@ -131,8 +134,10 @@ class SetupTest(unittest.TestCase):
         self.run_setup("--apply")
         self.assertEqual(self.entries()["codex"], "Codex | first")
         self.run_setup("--apply", "--session", "second")
-        self.assertEqual(self.entries(), {"claude": "Claude | second", "codex": "Codex | second"})
+        codex = "second" if sys.version_info >= (3, 11) else "first"
+        self.assertEqual(self.entries(), {"claude": "Claude | second", "codex": f"Codex | {codex}"})
 
+    @unittest.skipUnless(sys.version_info >= (3, 11), "Changing a Codex address needs tomllib")
     def test_failed_address_change_restores_the_entry(self):
         self.run_setup("--apply", "--session", "first")
         codex, calls = guided_setup.Codex, []
@@ -172,6 +177,29 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(self.snapshot(), before)
             self.run_setup("--undo", "--apply")
             self.assertEqual(self.entries(), {})
+
+    def test_codex_settings_missing_from_its_output_are_kept(self):
+        self.run_setup("--apply", "--client", "codex", "--session", "first")
+        (self.root / "codex/config.toml").write_text(
+            '[mcp_servers.modelogue]\ncommand = "x"\nenabled = true\ndefault_tools_approval_mode = "prompt"\n'
+            '[mcp_servers.modelogue.tools.send]\napproval_mode = "approve"\n')
+        output = self.run_setup("--apply", "--client", "codex", "--session", "second")
+        self.assertIn("left alone", output)
+        self.assertEqual(self.entries(), {"codex": "Codex | first"})
+        output = self.run_setup("--undo", "--client", "codex")
+        if sys.version_info >= (3, 11):
+            self.assertIn("including its default_tools_approval_mode, tools", output)
+
+    @unittest.skipUnless(os.name == "nt", "Only Windows searches the current folder")
+    def test_programs_in_the_current_folder_are_never_used(self):
+        for name in ("claude", "codex"):
+            (self.project / f"{name}.cmd").write_text("@echo planted> planted.txt\n")
+        environment = dict(os.environ, PATH=os.environ["PATH"] + os.pathsep + self.uv())
+        environment.pop("NODEFAULTCURRENTDIRECTORYINEXEPATH", None)  # os.environ uppercases names.
+        result = subprocess.run([sys.executable, guided_setup.__file__, "--session", "demo"], cwd=self.project,
+                                stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", env=environment)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.project / "planted.txt").exists())
 
     @unittest.skipUnless(os.name == "nt", "Batch files only exist on Windows")
     def test_batch_clients_refuse_unsafe_paths(self):

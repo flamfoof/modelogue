@@ -8,7 +8,6 @@ import importlib.util
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +16,7 @@ from pathlib import Path
 
 import model_settings
 from adapter import Adapter
+from conversation import find
 
 
 SKILL = Path(__file__).resolve().parent.parent
@@ -25,7 +25,7 @@ OTHERS = ("ollama", "hermes", "opencode", "gemini", "pi", "grok")
 
 
 def launcher():
-    uv = shutil.which("uv")
+    uv = find("uv")
     if uv:
         # Avoid < and > here. Clients installed as .cmd shims would treat them as redirection.
         return [uv, "run", "--no-project", "--with", "mcp~=2.4", "python", str(SERVER)]
@@ -35,7 +35,7 @@ def launcher():
 
 
 def run(client, *args, project, check=True):
-    result = subprocess.run([shutil.which(client), *args], cwd=project, stdin=subprocess.DEVNULL,
+    result = subprocess.run([find(client), *args], cwd=project, stdin=subprocess.DEVNULL,
                             capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     if check and result.returncode:
         raise ValueError(f"{client} {' '.join(args[:2])} failed: {(result.stderr or result.stdout).strip()}")
@@ -106,7 +106,21 @@ class Codex:
             raise ValueError(f"Cannot read Codex MCP settings: {result.stderr.strip()}")
         entry = json.loads(result.stdout)
         settings = {key: value for key, value in entry.items() if key not in ("name", "enabled", "transport")}
-        return settings | entry["transport"] | {"disabled": entry.get("enabled") is False}
+        return Codex.saved() | settings | entry["transport"] | {"disabled": entry.get("enabled") is False}
+
+    @staticmethod
+    def saved():
+        """Read the entry from its file, because codex mcp get leaves out settings such as tool approvals."""
+        try:
+            import tomllib
+        except ImportError:
+            return {"settings Python 3.10 cannot read": True}
+        try:
+            with open(Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml", "rb") as file:
+                entry = tomllib.load(file).get("mcp_servers", {}).get("modelogue", {})
+        except FileNotFoundError:
+            return {}
+        return {key: value for key, value in entry.items() if key != "enabled"}
 
     @staticmethod
     def elsewhere(project):
@@ -132,15 +146,18 @@ def address_of(entry):
     return None
 
 
+def extras(entry):
+    return sorted(key for key, value in entry.items() if value and key not in ("type", "command", "args"))
+
+
 def customized(entry):
     """True unless setup would write exactly this entry, so nothing is lost by replacing it."""
-    extra = any(value for key, value in entry.items() if key not in ("type", "command", "args"))
-    return extra or [entry.get("command"), *entry["args"]] != [*launcher(), "--me", address_of(entry)]
+    return extras(entry) or [entry.get("command"), *entry["args"]] != [*launcher(), "--me", address_of(entry)]
 
 
 def check_arguments(client, command):
     """Batch files reparse their arguments, so cmd.exe would act on these characters."""
-    if (shutil.which(client) or "").lower().endswith((".cmd", ".bat")):
+    if (find(client) or "").lower().endswith((".cmd", ".bat")):
         for part in command:
             quoted = " " in part or "\t" in part
             if re.search(r'[%"]', part) or (not quoted and re.search(r"[&|<>^]", part)):
@@ -202,7 +219,8 @@ def plan_server(client, project, address, explicit, undo):
     if current is None:
         return "skip", "existing MCP entry named modelogue runs something else, left alone", None
     if undo:
-        return "change", f"MCP server as {current} for {client.scope}", lambda: client.remove(project)
+        extra = f", including its {', '.join(extras(entry))}" if extras(entry) else ""
+        return "change", f"MCP server as {current} for {client.scope}{extra}", lambda: client.remove(project)
     if current.lower() == address.lower() or not explicit:
         return "ok", f"MCP server as {current} for {client.scope}", None
     if customized(entry):
@@ -311,11 +329,11 @@ def setup(args, ask):
     if args.profile:
         efforts = dict.fromkeys(args.client or CLIENTS, model_settings.PROFILES[args.profile]) | efforts
     names = list(dict.fromkeys(args.client or CLIENTS))
-    found = [name for name in names if shutil.which(name)]
+    found = [name for name in names if find(name)]
     for name in names:
         if name not in found:
             print(f"{CLIENTS[name].label}: not found on PATH")
-    others = [name for name in OTHERS if shutil.which(name)]
+    others = [name for name in OTHERS if find(name)]
     if others:
         print(f"Also on PATH, not supported by setup yet: {', '.join(others)}")
     if not found:
@@ -382,7 +400,10 @@ def setup(args, ask):
         entry = CLIENTS[name].registered(project)
         address = entry and address_of(entry)
         if address:
-            check_server([entry["command"], *entry["args"]], address)
+            program = find(entry["command"])
+            if not program:
+                raise ValueError(f"{entry['command']} was not found on PATH")
+            check_server([program, *entry["args"]], address)
             print(f"{CLIENTS[name].label}: handoff passed as {address} on a disposable board")
     if changes:
         print("Restart open client sessions to load the changes.")

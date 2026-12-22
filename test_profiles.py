@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -139,6 +140,14 @@ class BenchmarkTest(Disposable):
         self.run_benchmark("--run", "--usage-limit", "100000", code=1)
         self.assertEqual((self.output.read_text(), self.calls), ("keep", []))
 
+    def test_incomplete_handoffs_stay_out_of_the_summary(self):
+        output = self.run_benchmark("--run", "--usage-limit", "50")
+        # Two complete handoffs, then one cut off by the limit.
+        self.assertEqual([row["stop"] for row in json.loads(self.output.read_text())["runs"]],
+                         ["agreed", "agreed", "usage_limit"])
+        self.assertIn("1 incomplete handoff", output)
+        self.assertNotIn("0/1", output)
+
     def test_scoring_reads_only_the_final_answer_line(self):
         task = next(t for t in benchmark.TASKS if t.name == "blockers")
         self.assertTrue(benchmark.passed(task, "ANSWER: 9\nANSWER:  2 "))
@@ -170,6 +179,15 @@ else:
                 text, usage = conversation.ask(address, "R&D 100% <done>", None, 9, turn=turn)
                 self.assertEqual((text, usage["output"]), ("R&D 100% <done>", 1))
                 self.assertEqual(turn.get("reported_cost_usd"), 0.25 if "Claude" in address else None)
+
+    def test_timeout_stops_the_program_behind_a_batch_file(self):
+        marker = self.home / "finished.txt"
+        (self.home / "slow.py").write_text(f"import time; time.sleep(4); open({str(marker)!r}, 'w')")
+        (self.home / "claude.cmd").write_text(f'@"{sys.executable}" "{self.home / "slow.py"}"\n')
+        with patch.dict(os.environ, PATH=str(self.home)), self.assertRaises(subprocess.TimeoutExpired):
+            conversation.launch([conversation.find("claude")], timeout=1)
+        time.sleep(5)
+        self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

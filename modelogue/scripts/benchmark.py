@@ -75,14 +75,19 @@ def measure(task, profile, args, remaining, profiles, encoding, ask):
 
 def summarize(rows):
     print(f"{'profile':<12}{'passed':>8}{'seconds':>9}{'fresh':>9}{'cached':>9}{'written':>9}{'output':>8}{'usd':>9}")
-    for profile in dict.fromkeys(row["profile"] for row in rows):
-        group = [row for row in rows if row["profile"] == profile]
+    # Failed or cut-off handoffs have partial usage, which would make a profile look cheap.
+    complete = [row for row in rows if row["usage_complete"] and row["stop"] not in ("error", "usage_limit")]
+    for profile in dict.fromkeys(row["profile"] for row in complete):
+        group = [row for row in complete if row["profile"] == profile]
         costs = [row["reported_cost_usd"] for row in group if row["reported_cost_usd"] is not None]
         average = [round(statistics.mean(row["usage"][kind] for row in group)) for kind in KINDS]
         print(f"{profile:<12}{sum(row['passed'] for row in group):>5}/{len(group):<2}"
               f"{statistics.median(row['seconds'] for row in group):>9.1f}"
               f"{average[0]:>9}{average[1]:>9}{average[2]:>9}{average[3]:>8}"
               + (f"{statistics.mean(costs):>9.4f}" if costs else f"{'n/a':>9}"))
+    skipped = len(rows) - len(complete)
+    if skipped:
+        print(f"Left out {skipped} incomplete handoff{'s' if skipped > 1 else ''}. See the saved results.")
     print("Seconds are medians per handoff and tokens are averages. Cost covers only clients that report it.")
 
 

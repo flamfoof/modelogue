@@ -158,7 +158,7 @@ class ConversationTest(unittest.TestCase):
                 stdout.write(json.dumps(dict(type="turn.completed", usage=usage)).encode())
             return SimpleNamespace(returncode=0)
 
-        with patch.object(conversation.subprocess, "run", fake_client):
+        with patch.object(conversation, "launch", fake_client), patch.object(conversation, "find", str):
             self.assertEqual(conversation.ask(PEER, task, None, 15),
                              ("answer", dict(input=11, cache_read=7, cache_write=4, output=3)))
             self.assertEqual(conversation.ask(ME, task, "answer", 10),
@@ -184,7 +184,7 @@ class ConversationTest(unittest.TestCase):
                 stdout.write(json.dumps(dict(type="turn.completed", usage=usage)).encode())
             return SimpleNamespace(returncode=0)
 
-        with patch.object(conversation.subprocess, "run", client):
+        with patch.object(conversation, "launch", client), patch.object(conversation, "find", str):
             report = conversation.converse(self.db, args, SimpleNamespace(encode_ordinary=list), board.run)
         self.assertEqual(report["stop"], "agreed")
         first, second = report["turns"]

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Bounded, text-only discussion between local Codex and Claude CLIs."""
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -18,6 +19,37 @@ PROMPT = (
     "existing proposal in full, output only AGREE. Otherwise output a concise, "
     "complete standalone proposal."
 )
+
+
+def find(name):
+    """Look up a program on PATH. Python and Windows also search the current folder, where a project could plant one."""
+    if os.name != "nt" or os.path.dirname(name):
+        return shutil.which(name)
+    extensions = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").lower().split(";")
+    if os.path.splitext(name)[1].lower() in extensions:
+        extensions = [""]
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip('"')
+        for extension in extensions if os.path.isabs(folder) else ():
+            if os.path.isfile(path := os.path.join(folder, name + extension)):
+                return path
+    return None
+
+
+def launch(command, *, timeout, **options):
+    """Run a client, and stop everything it started if it takes too long."""
+    process = subprocess.Popen(command, **options)
+    try:
+        process.wait(timeout)
+    except BaseException:
+        if os.name == "nt":
+            # Killing a batch file alone leaves the client behind it running and spending.
+            taskkill = os.path.join(os.environ["SYSTEMROOT"], "System32", "taskkill.exe")
+            subprocess.run([taskkill, "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        process.kill()
+        process.wait()
+        raise
+    return process
 
 
 def ask(address, task, proposal, remaining, context=None, *, turn=None):
@@ -40,12 +72,14 @@ def ask(address, task, proposal, remaining, context=None, *, turn=None):
             command.extend(["-c", "model_reasoning_effort=" + json.dumps(effort)])
     if model:
         command.extend(["--model", model])
-    program = shutil.which(command[0]) or ""
-    if program.lower().endswith((".cmd", ".bat")):
-        command[0] = program  # Windows only finds .exe files by bare name.
+    program = find(command[0])
+    if not program:
+        raise ValueError(f"{command[0]} was not found on PATH")
+    command[0] = program
     # A clean working directory avoids project hooks. Files avoid waiting on inherited
     # pipes if a CLI shim times out on Windows.
-    with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as sink:
+    with (tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as cwd, tempfile.TemporaryFile() as source,
+          tempfile.TemporaryFile() as sink):
         if not claude:
             instructions = Path(cwd) / "discussion.md"
             instructions.write_text(PROMPT, encoding="utf-8")
@@ -57,7 +91,7 @@ def ask(address, task, proposal, remaining, context=None, *, turn=None):
             payload["proposal"] = proposal
         source.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
         source.seek(0)
-        process = subprocess.run(command, stdin=source, stdout=sink, cwd=cwd, timeout=120)
+        process = launch(command, stdin=source, stdout=sink, cwd=cwd, timeout=120)
         if process.returncode:
             raise ValueError(f"Client exited with status {process.returncode}")
         sink.seek(0)
