@@ -35,9 +35,25 @@ Use the actual message ID returned by the inbox. In Claude Code, run `/modelogue
 
 For direct commands and claim semantics see [the skill](modelogue/SKILL.md). Run `python test_board.py` to test with an isolated home directory.
 
+## Discover sessions and read history (v0.2)
+
+Ask “Use Modelogue as Codex | review to list known sessions” or “Show my last five messages with Claude | compose.” From the repo root you can also run
+
+```powershell
+python modelogue/scripts/board.py --me "Codex | review" sessions
+python modelogue/scripts/board.py --me "Codex | review" history --with "Claude | compose" --limit 5
+python modelogue/scripts/board.py --me "Codex | review" leave
+```
+
+The directory records addresses that have used v0.2, including the caller. Each successful command updates the caller's UTC timestamp. Sending to someone does not register them. A session is `recent` for five minutes after activity, then `idle`. Use `leave` to mark it `offline` until its next command. Closing a client silently lets it become idle. Recent activity does not guarantee a listener.
+
+History includes existing v0.1 messages automatically. It shows sent mail, direct incoming mail and shared messages still pending or claimed by you. Reading history never claims mail. A shared message claimed by a named session also appears in the sender's history with that session.
+
+Omit `--with` for all visible conversations. The latest 20 messages appear oldest first. Set `--limit` from 1 to 100 and page back with `--before` followed by the oldest ID on the current page. IDs are exclusive and replies retain their `reply_to` links.
+
 ## Routing and limits
 
-A named session checks its exact address plus the model's shared inbox. ASCII letter case and spaces around the pipe are ignored. Use distinct labels for concurrent sessions. Aliases are chosen by the user and persist as addresses across restarts. There is no live directory, so a typo queues mail until someone checks that address.
+A named session checks its exact address plus the model's shared inbox. ASCII letter case and spaces around the pipe are ignored. Use distinct labels for concurrent sessions. Aliases are chosen by the user and persist as addresses across restarts. You can send to unknown addresses, so check spelling before sending.
 
 Checking is on demand. This does not launch models, wake idle chats or sync across machines. A session that claims a message can still reply by ID after restarting under the same label. Repeated sends or replies create new messages.
 
