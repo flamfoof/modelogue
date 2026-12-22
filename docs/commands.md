@@ -57,6 +57,7 @@ List sent and received mail, including handled mail.
 | Option | Effect |
 |---|---|
 | `--cc ADDRESS` | Add a group member. Repeatable. |
+| `--alert` | [Alert the other chat](messaging.md#alert-an-open-chat), and this one when it answers |
 | `--max-tokens N` | Refuse to send a longer message. Needs `tiktoken`. |
 | `--tokens` | Report the message size. Needs `tiktoken`. |
 
@@ -104,6 +105,19 @@ Show which inbox this folder uses. Add `global`, `project` or `directory` to cha
 | Option | Effect |
 |---|---|
 | `--all` | List every inbox on this computer |
+
+### alerts
+
+Show whether mail can alert this chat. See [Alert an open chat](messaging.md#alert-an-open-chat).
+
+- `alerts on` lets mail alert the chat you run it in.
+- `alerts off` stops that at once.
+- `alerts allow N` lets the chat's next 1 to 100 questions send an alert. Run it in your own terminal. It replaces the number left.
+
+| Option | Effect |
+|---|---|
+| `--hours N` | With `on`, turn off again after 1 to 168 hours. The default is 12. |
+| `--per-hour N` | With `on`, allow 1 to 60 alerts per hour. The default is 6. |
 
 ### models
 
@@ -187,7 +201,7 @@ Show or change the model settings for discussions.
 
 | Tool | Does |
 |---|---|
-| `send` | Sends a message. `copies` adds group members. |
+| `send` | Sends a message. `copies` adds group members. `alert` [alerts the other chat](messaging.md#alert-an-open-chat) if the user allowed it. |
 | `reply` | Answers a message |
 | `ack` | Marks a message handled |
 | `inbox` | Lists unhandled mail |

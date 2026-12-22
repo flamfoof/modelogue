@@ -88,10 +88,11 @@ def build(adapter, guidance=None, check=None, inbox_name=None):
         return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
     @tool()
-    async def send(to: str, body: str, copies: list[str] | None = None) -> str:
+    async def send(to: str, body: str, copies: list[str] | None = None, alert: bool = False) -> str:
         """Queue a message for "Client | session", or a client alone for its shared inbox. Copies start
-        a group of named sessions. A queued ID does not prove anyone read it."""
-        return await respond(adapter.send, to, body, copies or ())
+        a group of named sessions. A queued ID does not prove anyone read it. alert tells one open chat
+        to check its mail if the user allowed it. Use it only when you need an answer now."""
+        return await respond(adapter.send, to, body, copies or (), alert)
 
     @tool()
     async def reply(id: int, body: str) -> str:

@@ -8,6 +8,7 @@ import sys
 from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
+import alerts
 from delivery import notify, wait_for_mail, wake_lock
 import mailboxes
 import scopes
@@ -223,6 +224,8 @@ def perform(db, args):
     """Run one board action, commit it, then signal any listeners."""
     if args.wait:
         return wait_for_mail(db, args, run)
+    if getattr(args, "alert", False):
+        alerts.check(args)
     with db:
         result = run(db, args)
         if args.action == "send":
@@ -232,6 +235,11 @@ def perform(db, args):
         for who in result["to"] if "thread" in result else [args.to]:
             if who != args.me or "thread" not in result:
                 notify(db, who)
+        alert = alerts.after_post(db, args, result)
+        if alert:
+            result["alert"] = alert
+    if args.action in ("reply", "ack"):
+        alerts.seen(db, args.me, [args.id])
     return result
 
 
@@ -251,6 +259,22 @@ def save_progress(db, args, result):
                 (args.me, args.action, args.view, result[-1]["id"]))
 
 
+def change_alerts(args, folder):
+    if (args.questions is None) == (args.choice == "allow"):
+        raise ValueError("Use a number of questions with alerts allow, and only there")
+    if args.choice == "on":
+        command = f'python "{Path(__file__).resolve()}" --me "{args.me}"'
+        command += f" --scope {args.use_scope}" if args.use_scope else ""
+        return dict(alerts.turn_on(folder, args.me, args.hours, args.per_hour),
+                    next="This chat can now be alerted. To let its own questions alert others, the user runs this in "
+                         f'their own terminal: {command} --folder "{Path(args.folder or ".").resolve()}" alerts allow 10')
+    if args.choice == "off":
+        return alerts.turn_off(folder, args.me)
+    if args.choice == "allow":
+        return alerts.allow(folder, args.me, args.questions)
+    return alerts.status(folder, args.me)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.set_defaults(tokens=False, max_tokens=None, compact=False, new=False, peer=None, wait=None, thread=None)
@@ -262,6 +286,11 @@ def main():
     scope = actions.add_parser("scope", help="Show or change which sessions share an inbox")
     scope.add_argument("choice", nargs="?", choices=list(scopes.MODES))
     scope.add_argument("--all", action="store_true", help="List every inbox on this computer")
+    alert = actions.add_parser("alerts", help="Let mail alert this open chat, or show the setting")
+    alert.add_argument("choice", nargs="?", choices=["on", "off", "allow"])
+    alert.add_argument("questions", nargs="?", type=int, help="With allow, how many questions may send an alert")
+    alert.add_argument("--hours", type=int, default=alerts.HOURS, help="With on, turn off again after this time")
+    alert.add_argument("--per-hour", type=int, default=alerts.PER_HOUR, help="With on, most alerts per hour")
     models = actions.add_parser("models", help="Inspect or initialize local discussion settings")
     mode = models.add_mutually_exclusive_group()
     mode.add_argument("--list", action="store_true", help="Show the client's cached models and efforts")
@@ -309,6 +338,7 @@ def main():
     send.add_argument("to", type=address)
     send.add_argument("--cc", action="append", type=address, help="Additional named group participant")
     send.add_argument("body")
+    send.add_argument("--alert", action="store_true", help="Alert the other chat, and this one when it answers")
     actions.add_parser("ack").add_argument("id", type=message_id)
     reply = actions.add_parser("reply")
     reply.add_argument("id", type=message_id)
@@ -397,6 +427,9 @@ def main():
         if new and (scopes.home() / "board.sqlite3").exists():
             print(f"Started a separate inbox for {place.name}. Earlier mail may be in the global inbox. "
                   "Add --scope global before the command to read it.", file=sys.stderr)
+        if args.action == "alerts":
+            print(json.dumps(change_alerts(args, folder)))
+            return
         guard = wake_lock(folder, args.me, args.peer) if args.action == "wake" else nullcontext()
         with guard, open_board(folder) as db:
             result = perform(db, args)
@@ -421,6 +454,9 @@ def main():
                     raise SystemExit(child.returncode)
             else:
                 print(output, flush=True)
+            if args.action in ("inbox", "history"):
+                # Clear the alert first. Mail that arrives before this is counted below, later mail alerts again.
+                alerts.seen(db, args.me, [row["id"] for row in result])
             waiting = args.action == "inbox" and result and mailboxes.waiting(db, args.me, result[-1]["id"])
             if waiting:
                 print(f"{waiting} more waiting. Add --limit to see more, and ack mail you have finished with.",

@@ -51,9 +51,9 @@ class Adapter:
         with board.open_board(self.folder) as db:
             return board.perform(db, args), args
 
-    def send(self, to, body, copies=()):
+    def send(self, to, body, copies=(), alert=False):
         copies = [checked(board.address, name) for name in copies]
-        return self.perform("send", to=checked(board.address, to), body=body, cc=copies)[0]
+        return self.perform("send", to=checked(board.address, to), body=body, cc=copies, alert=alert)[0]
 
     def reply(self, id, body):
         return self.perform("reply", id=identifier(id), body=body)[0]
@@ -90,9 +90,10 @@ class Adapter:
             self.confirm(receipt)
         rows, args = self.perform(action, **vars(page))
         result = {"messages": rows}
-        if action == "inbox" and rows:
+        if rows:
             with board.open_board(self.folder) as db:
-                more = board.mailboxes.waiting(db, self.me, rows[-1]["id"])
+                board.alerts.seen(db, self.me, [row["id"] for row in rows])
+                more = action == "inbox" and board.mailboxes.waiting(db, self.me, rows[-1]["id"])
             if more:
                 result["waiting"] = more
         if new and rows:
