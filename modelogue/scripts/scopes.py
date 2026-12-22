@@ -17,8 +17,8 @@ from urllib.parse import urlsplit
 
 MODES = {"project": "sessions working in the same Git repository", "directory": "sessions started in the same folder",
          "global": "every session on this computer"}
-# These hosts ignore letter case in repository paths. Others may hold two that differ only in case.
-CASELESS = ("github.com", "gitlab.com", "bitbucket.org")
+# On these services every form of an address leads to the same repository, whatever its letter case.
+SERVICES = ("github.com", "gitlab.com", "bitbucket.org")
 PORTS = {"ssh": 22, "https": 443, "http": 80, "git": 9418}
 Place = namedtuple("Place", "folder scope name detail origin git", defaults=(None, None))
 GLOBAL = Place(None, "global", "Global", "Every session outside a separate inbox")
@@ -69,7 +69,7 @@ def repository(start):
 
 
 def remote(git):
-    """Return host/owner/name for the origin remote, without credentials. None if it is not an address."""
+    """Return a comparable origin address without credentials, or None if it cannot identify a repository."""
     try:
         text = (git / "config").read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -81,25 +81,33 @@ def remote(git):
     url = url[1].strip('"')
     if "://" in url:
         parts = urlsplit(url)
-        host, path, user = parts.hostname, parts.path, parts.username if parts.scheme.lower() == "ssh" else None
-        if parts.query and "=" in parts.query:
+        scheme, host, path = parts.scheme.lower(), parts.hostname, parts.path
+        user = parts.username if scheme == "ssh" else None
+        if parts.query:
             return None  # It may select the repository, or hold a credential that must not be stored.
         try:
-            if host and parts.port and parts.port != PORTS.get(parts.scheme.lower()):
-                host += f":{parts.port}"
+            port = parts.port if parts.port != PORTS.get(scheme) else None
         except ValueError:
             return None
     else:
         # The short SSH form. One letter before the colon is a Windows drive.
         short = re.fullmatch(r"(?:([^@/\\]+)@)?([^:/\\]{2,}):(.+)", url)
-        user, host, path = short.groups() if short else (None, None, "")
-    path = path.strip("/").removesuffix(".git").strip("/")
-    if not host or not path:
+        if not short:
+            return None
+        user, host, path = short.groups()
+        # Without a leading slash, the path starts in the user's home folder on an ordinary server.
+        scheme, port = "ssh" if path.startswith("/") else "home", None
+    name = path.strip("/").removesuffix(".git").strip("/")
+    if not host or not name:
         return None
     host = host.lower()
-    if user and user != "git":
-        path = f"{user}@/{path}"  # Paths can be relative to this user's home folder.
-    return f"{host}/{path.lower() if host in CASELESS else path}"
+    if host in SERVICES and not port:
+        return f"{host}/{name}".lower()
+    # Nothing is known about other servers, so two forms of an address may be two repositories.
+    if scheme == "home":
+        return f"{user + '@' if user else ''}{host}:{name}"
+    user = f"{user}@" if user and user != "git" else ""
+    return f"{scheme}://{user}{host}{f':{port}' if port else ''}/{name}"
 
 
 def registered():
@@ -161,11 +169,12 @@ def resolve(scope=None, start=None):
 
 def prepare(chosen):
     """Create the inbox. Return its place, and True the first time a separate inbox is used."""
-    if chosen.git and not marker(chosen.git):
+    if chosen.git:
         try:
             with (chosen.git / "modelogue").open("x", encoding="utf-8") as file:
                 file.write(chosen.folder.name + "\n")
-        except FileExistsError:  # Another session was first, so join its inbox.
+        except FileExistsError:
+            # Another session may have been first since this place was resolved, so join its inbox.
             chosen = chosen._replace(folder=chosen.folder.with_name(marker(chosen.git)))
         except OSError as error:
             raise ValueError(f"Cannot save the inbox ID in {chosen.git}: {error}") from error

@@ -137,8 +137,8 @@ class Codex:
         """True if Codex reports another entry than its own file holds, which its commands would change instead."""
         own = Codex.read(Codex.folder() / "config.toml") or {}
         entry = ("command" in own or "url" in own) and Codex.reported(project)
-        return bool(entry) and any(own.get(key) != entry.get(key) for key in ("command", "url")) or (
-            bool(entry) and (own.get("args") or []) != (entry.get("args") or []))
+        return bool(entry) and any((own.get(key) or None) != (entry.get(key) or None)
+                                   for key in ("command", "url", "args", "cwd"))
 
     @staticmethod
     def reported(project):
@@ -242,14 +242,29 @@ def customized(entry):
         plain(server_command(address)), plain(former_command(address)))
 
 
-def blocked(entry, scope):
-    """True if the server cannot tell which project is open, so it would refuse to start or pick a wrong inbox."""
-    args = entry.get("args") or []
+def option(args, name):
+    """Return the value of a command-line option written either way, or None."""
+    for index, part in enumerate(args):
+        if part.startswith(name + "="):
+            return part.partition("=")[2]
+        if part == name and index + 1 < len(args):
+            return args[index + 1]
+    return None
+
+
+def blocked(entry, scope, project=None):
+    """True if the server would not follow the open folder, so it would refuse to start or use a wrong inbox.
+
+    Give the project for an entry that only serves that project. It may then name its folder.
+    """
     if scope == "global":
         return False
-    folder = args[args.index("--folder") + 1] if "--folder" in args[:-1] else None
-    # uv --directory moves the server, so a relative folder no longer means the open one.
-    return not folder or ("--directory" in args and not os.path.isabs(folder))
+    args = entry.get("args") or []
+    folder = option(args, "--folder")
+    if folder and os.path.isabs(folder):
+        return not project or project not in (Path(folder).resolve(), *Path(folder).resolve().parents)
+    # Both settings move the server, so a relative folder no longer means the open one.
+    return not folder or bool(entry.get("cwd")) or option(args, "--directory") is not None
 
 
 def is_link(path):
@@ -314,7 +329,7 @@ def plan_server(client, project, address, explicit, undo, scope):
             current = address_of(wider[0]) or "another server"
             if not explicit or client is Codex:
                 return "skip", (f"MCP entry in {wider[1]} already runs {current}, left alone" + (
-                    f". It cannot start in {scope} scope" if address_of(wider[0]) and blocked(wider[0], scope) else "")), None
+                    f". It does not follow the open folder, so it cannot be used in {scope} scope" if address_of(wider[0]) and blocked(wider[0], scope, project if client is Claude else None) else "")), None
             text += f". This overrides {current} in {wider[1]}"
         command = server_command(address)
         check_arguments(find(client.label.lower()), command)
@@ -333,7 +348,7 @@ def plan_server(client, project, address, explicit, undo, scope):
     if follows_project(entry):
         return "skip", (f"MCP entry for {current} lets uv follow settings in the open project, which could change what "
                         f'it runs. Add "--directory", "{SKILL.as_posix()}" after "run" in its arguments'), None
-    outdated = blocked(entry, scope)
+    outdated = blocked(entry, scope, project if client is Claude else None)
     if outdated and customized(entry):
         return "skip", (f"MCP entry for {current} has custom settings and cannot tell which folder is open. Run --undo first "
                         "to replace it, or see docs/setup.md to add --folder yourself"), None
@@ -547,8 +562,9 @@ def setup(args, ask):
     for name in found:
         entry = CLIENTS[name].registered(project)
         address = entry and address_of(entry)
-        if address and blocked(entry, scope):
-            print(f"{CLIENTS[name].label}: this MCP entry cannot start in {scope} scope, so its mail tools will not work")
+        if address and blocked(entry, scope, project if name == "claude" else None):
+            print(f"{CLIENTS[name].label}: this MCP entry does not follow the open folder, so do not use it in {scope} "
+                  "scope. See docs/setup.md")
             continue
         if address:
             ready[name] = address
@@ -559,8 +575,8 @@ def setup(args, ask):
             check_server([program, *entry["args"]], address)
             print(f"{CLIENTS[name].label}: handoff passed as {address} on a disposable board")
     for name, entry in neighbors.items():
-        if blocked(entry, scope):
-            print(f"Claude: {name} has an entry that cannot start in {scope} scope. Run setup there too.")
+        if blocked(entry, scope, Path(name)):
+            print(f"Claude: {name} has an entry that does not follow the open folder. Run setup there too.")
     if changes:
         print("Restart open client sessions to load the changes.")
         if len(ready) == 2:

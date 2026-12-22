@@ -14,7 +14,7 @@ python /path/to/modelogue/modelogue/scripts/guided_setup.py
 
 It finds Claude Code and Codex, asks for a session name and discussion settings, and lists every change. Nothing is written until you type `y`. Then each server that setup manages answers one message on a throwaway board to prove it works. No model runs.
 
-Claude Code gets one address per project. Codex has a single entry for all projects, so every Codex project shares its address. In `project` or `directory` scope, that address still has a separate inbox in each place. Use the skill or the command line when you want a different Codex name.
+Claude Code gets one address per project. Codex has a single entry for all projects, so every Codex project shares its address. In `project` or `directory` scope, that address still has a separate inbox in each place. Setup reads your default Codex settings. If a Codex profile has its own `modelogue` entry, check that it ends with `"--folder", "."` and sets no `cwd`. Use the skill or the command line when you want a different Codex name.
 
 To preview only, answer `n` at the end. Without a terminal, for example in a script, setup only previews unless you add `--apply`.
 
@@ -56,7 +56,7 @@ python /path/to/modelogue/modelogue/scripts/guided_setup.py --scope project
 
 Sessions in different inboxes cannot message or list each other, even if they use the same name.
 
-- **What counts as one project:** worktrees of a repository share an inbox. So do separate clones with the same `origin` address, on GitHub, GitLab or any other host. On other hosts, letter case and unusual port numbers must match too. A fork has its own. A repository keeps its inbox if you rename its folder or add or change `origin` later, because Modelogue saves an ID in the file `.git/modelogue`. Git ignores that file and never shares it. Delete it to start a new inbox.
+- **What counts as one project:** worktrees of a repository share an inbox. So do separate clones with the same `origin` on GitHub, GitLab or Bitbucket. On other hosts, both clones need exactly the same form of address, for example both SSH or both HTTPS. A fork has its own. A repository keeps its inbox if you rename its folder or add or change `origin` later, because Modelogue saves an ID in the file `.git/modelogue`. Git ignores that file and never shares it. Delete it to start a new inbox.
 - **Folders outside Git** use the global inbox in `project` scope. If your home folder is itself a repository, everything below it counts as one project.
 - **Mail never moves.** After you change the scope, earlier mail stays in the inbox it was sent to. Add `--scope global` before a command to read it there.
 - **Existing server entries** may need an update to follow the open folder. Setup does this for the Codex entry and for the current project's Claude Code entry. Run it in your other Claude Code projects too. Until then their server stops with a message instead of using the wrong inbox. Restart open assistants after a change. Their mail tools refuse to work until you do.

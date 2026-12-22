@@ -111,11 +111,16 @@ class ScopeTest(unittest.TestCase):
         places = [self.place(self.repo(f"server{i}", url)) for i, url in enumerate(urls)]
         self.assertEqual(len(set(places)), len(urls))
         for i, url in enumerate(["alice@box:app.git", "bob@box:app.git", "git@box:team/my app.git",
-                                 "git@box:team/my other.git", "https://h/git?repo=a", "https://h/git?repo=b"]):
+                                 "git@box:team/my other.git", "https://h/git?repo=a", "https://h/git?repo=b", "https://h/git?a", "https://h/git?b"]):
             place = self.place(self.repo(f"odd{i}", url))
             self.assertNotIn(place, places)
             places.append(place)
-        same = ["git@host:Team/app", "ssh://git@HOST:22/Team/app.git", "https://host:443/Team/app"]
+        # On an ordinary server, the short form starts in the user's home folder.
+        for i, url in enumerate(["git@host:Team/app.git", "https://host/Team/app.git"]):
+            place = self.place(self.repo(f"form{i}", url))
+            self.assertNotIn(place, places)
+            places.append(place)
+        same = ["git@host:/Team/app", "ssh://git@HOST:22/Team/app.git/", "ssh://host/Team/app"]
         self.assertEqual({self.place(self.repo(f"same{i}", url)) for i, url in enumerate(same)}, {places[3]})
 
     def test_worktrees_share_and_submodules_do_not(self):
@@ -159,6 +164,13 @@ class ScopeTest(unittest.TestCase):
         self.remote(one, "https://github.com/team/app")
         self.assertEqual(self.place(one), first)
         self.assertEqual(self.place(self.repo("two", "https://github.com/team/app")), first)
+
+    def test_two_first_users_share_the_inbox(self):
+        for url in (None, "https://github.com/team/app"):
+            one = self.repo(f"one{bool(url)}", url)
+            first, second = scopes.resolve("project", one), scopes.resolve("project", one)
+            places = [scopes.prepare(first)[0], scopes.prepare(second)[0], scopes.resolve("project", one)]
+            self.assertEqual(len({place.folder for place in places}), 1)
 
     def test_looking_does_not_create_anything(self):
         one = self.repo("one")

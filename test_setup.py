@@ -158,10 +158,12 @@ class SetupTest(unittest.TestCase):
     def edit_entries(self, change, *clients):
         """Customize entries as a user would."""
         codex, claude = self.root / "codex/stub.json", self.root / "claude/.claude.json"
-        if "claude" not in clients:
+        if not clients or "codex" in clients:
             data = json.loads(codex.read_text())
             change(data["modelogue"])
             codex.write_text(json.dumps(data))
+        if clients and "claude" not in clients:
+            return
         data = json.loads(claude.read_text())
         for project in data["projects"].values():
             change(project["mcpServers"]["modelogue"])
@@ -271,11 +273,15 @@ class SetupTest(unittest.TestCase):
     @unittest.skipUnless(sys.version_info >= (3, 11), "Reading Codex settings needs tomllib")
     def test_undo_never_removes_an_entry_codex_did_not_report(self):
         self.run_setup("--apply", "--client", "codex", "--session", "first")
-        (self.root / "codex/config.toml").write_text('[mcp_servers.modelogue]\ncommand = "other"\n')
-        before = self.snapshot()
-        for args in (["--undo"], ["--session", "second"]):
-            self.assertIn("another settings file", self.run_setup("--apply", "--client", "codex", *args))
-            self.assertEqual(self.snapshot(), before)
+        command, *arguments = self.commands()["codex"]
+        same = f"[mcp_servers.modelogue]\ncommand = {json.dumps(command)}\nargs = {json.dumps(arguments)}\n"
+        for own, reported in (('[mcp_servers.modelogue]\ncommand = "other"\n', {}), (same, dict(cwd="elsewhere"))):
+            (self.root / "codex/config.toml").write_text(own)
+            self.edit_entries(lambda entry: entry.update(reported), "codex")
+            before = self.snapshot()
+            for args in (["--undo"], ["--session", "second"]):
+                self.assertIn("another settings file", self.run_setup("--apply", "--client", "codex", *args))
+                self.assertEqual(self.snapshot(), before)
 
     def test_older_entries_that_follow_project_settings_are_reported(self):
         entry = dict(command="uv", args=["run", "--no-project", "python", str(guided_setup.SERVER), "--me", "Codex | old"])
@@ -367,16 +373,29 @@ class SetupTest(unittest.TestCase):
         self.older_entries()
         self.edit_entries(lambda entry: entry["args"].extend(["--discuss-turns", "4"]))
         output = self.run_setup("--apply", "--scope", "project")
-        self.assertEqual(output.count("cannot start in project scope"), 2)
+        self.assertEqual(output.count("does not follow the open folder"), 2)
         self.assertNotIn("/modelogue Ask", output)
         # uv --directory moves the server, so a relative folder no longer means the open project.
         self.edit_entries(lambda entry: entry.update(args=["--directory", "x", *entry["args"], "--folder", "."]))
-        self.assertEqual(self.run_setup("--apply").count("cannot start in project scope"), 2)
+        self.assertEqual(self.run_setup("--apply").count("does not follow the open folder"), 2)
+
+    def test_entries_tied_to_one_folder_are_reported(self):
+        self.run_setup("--apply", "--scope", "project")
+        self.assertNotIn("does not follow", self.run_setup("--apply"))
+        original = self.commands()["codex"][1:]
+        tied = [dict(cwd=str(self.root)), dict(args=["--directory=x", *original]),
+                dict(args=[*original[:-2], f"--folder={self.root}"]), dict(args=[*original[:-1], str(self.project)])]
+        for change in tied:
+            self.edit_entries(lambda entry: entry.update(dict(args=original, cwd=None) | change), "codex")
+            self.assertIn("Codex: this MCP entry does not follow the open folder", self.run_setup("--apply"), change)
+        # Claude has one entry per project, so naming that project is fine.
+        self.edit_entries(lambda entry: entry["args"].__setitem__(-1, str(self.project)), "claude")
+        self.assertNotIn("Claude: this MCP entry does not follow", self.run_setup("--apply"))
 
     def test_shared_entries_that_would_not_start_are_reported(self):
         entry = dict(command="uv", args=["python", str(guided_setup.SERVER), "--me", "Claude | compose"])
         (self.project / ".mcp.json").write_text(json.dumps(dict(mcpServers=dict(modelogue=entry))))
-        self.assertIn("cannot start in project scope", self.run_setup("--client", "claude", "--scope", "project"))
+        self.assertIn("does not follow the open folder", self.run_setup("--client", "claude", "--scope", "project"))
 
     def test_other_projects_are_named_when_they_matter(self):
         other = self.root / "other/my project"
