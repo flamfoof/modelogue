@@ -56,7 +56,7 @@ python /path/to/modelogue/modelogue/scripts/guided_setup.py --scope project
 
 Sessions in different inboxes cannot message or list each other, even if they use the same name.
 
-- **What counts as one project:** worktrees of a repository share an inbox. So do separate clones with the same `origin` address, on GitHub, GitLab or any other host. A fork has its own. A repository that already has an inbox keeps it if you add or change `origin` later.
+- **What counts as one project:** worktrees of a repository share an inbox. So do separate clones with the same `origin` address, on GitHub, GitLab or any other host. On other hosts, letter case and unusual port numbers must match too. A fork has its own. A repository that already has an inbox keeps it if you add or change `origin` later.
 - **Folders outside Git** use the global inbox in `project` scope.
 - **Mail never moves.** After you change the scope, earlier mail stays in the inbox it was sent to. Add `--scope global` before a command to read it there.
 - **Existing server entries** may need an update to follow the open folder. Setup does this for the Codex entry and for the current project's Claude Code entry. Run it in your other Claude Code projects too. Until then their server stops with a message instead of using the wrong inbox.

@@ -70,11 +70,16 @@ def likely_typo(db, me, names):
     """Mention a recipient nobody has used when it closely resembles the same client's known session."""
     known = {row[0].lower(): row[0] for row in db.execute("SELECT address FROM sessions")}
     for name in names:
-        client = name.split(" | ")[0].lower() + " | "
-        others = [key for key in known if key.startswith(client) and key != me.lower()]
-        close = difflib.get_close_matches(name.lower(), others, 1, 0.85) if name.lower() not in known else []
+        client, _, session = name.lower().partition(" | ")
+        if name.lower() in known or not session:
+            continue
+        # Different numbers or clearly different lengths are usually deliberate.
+        others = [other for key in known if key != me.lower() and key.startswith(client + " | ")
+                  and abs(len(other := key.partition(" | ")[2]) - len(session)) < 2
+                  and [c for c in other if c.isdigit()] == [c for c in session if c.isdigit()]]
+        close = difflib.get_close_matches(session, others, 1, 0.8)
         if close:
-            return f"No session has used {name} yet. Did you mean {known[close[0]]}?"
+            return f"No session has used {name} yet. Did you mean {known[f'{client} | {close[0]}']}?"
     return None
 
 

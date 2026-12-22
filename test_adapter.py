@@ -75,7 +75,8 @@ class AdapterTest(Disposable):
         self.open("Codex | review").sessions()
         sender = self.open("Claude | review")
         self.assertIn("Codex | review?", sender.send("Codex | reviews", "hi")["note"])
-        for name in ("codex | REVIEW", "Codex | design", "Codex", "Gemini | review"):
+        for name in ("codex | REVIEW", "Codex | design", "Codex", "Gemini | review", "Codex | review-api",
+                     "Codex | review2"):
             self.assertNotIn("note", sender.send(name, "hi"))
         self.assertIn("note", sender.send("Codex | reveiw", "hi", copies=["Gemini | c"]))
 

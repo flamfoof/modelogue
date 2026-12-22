@@ -130,6 +130,18 @@ class Codex:
     def registered(project):
         if Codex.elsewhere(project):
             return None  # Codex merges this file into what it reports, but its commands cannot change it.
+        return Codex.reported(project)
+
+    @staticmethod
+    def overridden(project):
+        """True if Codex reports another entry than its own file holds, which its commands would change instead."""
+        own = Codex.read(Codex.folder() / "config.toml") or {}
+        entry = ("command" in own or "url" in own) and Codex.reported(project)
+        return bool(entry) and any(own.get(key) != entry.get(key) for key in ("command", "url")) or (
+            bool(entry) and (own.get("args") or []) != (entry.get("args") or []))
+
+    @staticmethod
+    def reported(project):
         result = run("codex", "mcp", "get", "modelogue", "--json", project=project, check=False)
         if result.returncode:
             if "No MCP server named" in result.stderr:
@@ -270,6 +282,8 @@ def plan_server(client, project, address, explicit, undo, scope):
         if (entry and address_of(entry)) != expected:
             raise ValueError(f"The {client.label} MCP change did not take effect")
 
+    if client is Codex and not client.elsewhere(project) and client.overridden(project):
+        return "skip", "MCP entry named modelogue is overridden by another settings file, left alone", None
     entry = client.registered(project)
     if entry is None:
         wider = client.elsewhere(project)

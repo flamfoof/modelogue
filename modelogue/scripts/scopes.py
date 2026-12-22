@@ -15,6 +15,9 @@ from urllib.parse import urlsplit
 
 MODES = {"project": "sessions working in the same Git repository", "directory": "sessions started in the same folder",
          "global": "every session on this computer"}
+# These hosts ignore letter case in repository paths. Others may hold two that differ only in case.
+CASELESS = ("github.com", "gitlab.com", "bitbucket.org")
+PORTS = {"ssh": 22, "https": 443, "http": 80, "git": 9418}
 Place = namedtuple("Place", "folder scope name detail")
 
 
@@ -26,14 +29,13 @@ def saved():
     """Return the chosen scope, or None. A damaged file must not fall back to sharing."""
     path = home() / "settings.json"
     try:
-        settings = json.loads(path.read_text(encoding="utf-8"))
-        scope = settings.get("scope")
+        scope = json.loads(path.read_text(encoding="utf-8")).get("scope")
     except FileNotFoundError:
         return None
     except (ValueError, AttributeError) as error:
         raise ValueError(f"Cannot read {path}: {error}") from error
-    if scope is not None and scope not in MODES:
-        raise ValueError(f"Unknown scope in {path}. Choose {', '.join(MODES)}")
+    if scope not in MODES:
+        raise ValueError(f"No valid scope in {path}. Run the scope command with {', '.join(MODES)}")
     return scope
 
 
@@ -62,7 +64,7 @@ def repository(start):
 
 
 def remote(git):
-    """Return host/owner/name for the origin remote, without credentials."""
+    """Return host/owner/name for the origin remote, without credentials. None if it is not an address."""
     try:
         text = (git / "config").read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -75,12 +77,20 @@ def remote(git):
     if "://" in url:
         parts = urlsplit(url)
         host, path = parts.hostname, parts.path
+        try:
+            if host and parts.port and parts.port != PORTS.get(parts.scheme.lower()):
+                host += f":{parts.port}"
+        except ValueError:
+            return None
     else:
         # The short SSH form. One letter before the colon is a Windows drive.
         short = re.fullmatch(r"(?:[^@/\\]+@)?([^:/\\]{2,}):(.+)", url)
         host, path = short.groups() if short else (None, "")
     path = path.strip("/").removesuffix(".git").strip("/")
-    return f"{host}/{path}".lower() if host and path else None
+    if not host or not path:
+        return None
+    host = host.lower()
+    return f"{host}/{path.lower() if host in CASELESS else path}"
 
 
 def place(scope, identity, name, detail):

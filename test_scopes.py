@@ -16,6 +16,7 @@ SCRIPTS = Path(__file__).resolve().parent / "modelogue/scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import dashboard
+import mcp_server
 import scopes
 
 A, B = "Claude | app", "Codex | app"
@@ -103,6 +104,14 @@ class ScopeTest(unittest.TestCase):
         for other in ("https://gitlab.com/team/app.git", "https://github.com/fork/app.git", None, "../app.git", "C:\\app.git"):
             self.assertNotIn(self.place(self.repo(f"other{len(list(self.root.iterdir()))}", other)), places)
 
+    def test_different_repositories_with_similar_addresses_stay_apart(self):
+        urls = ["ssh://host:2222/Team/app.git", "ssh://host:3333/Team/app.git", "ssh://host:2222/team/app.git",
+                "ssh://host/Team/app.git", "https://host:8443/Team/app.git"]
+        places = [self.place(self.repo(f"server{i}", url)) for i, url in enumerate(urls)]
+        self.assertEqual(len(set(places)), len(urls))
+        same = ["git@host:Team/app", "ssh://git@HOST:22/Team/app.git", "https://host:443/Team/app"]
+        self.assertEqual({self.place(self.repo(f"same{i}", url)) for i, url in enumerate(same)}, {places[3]})
+
     def test_worktrees_share_and_submodules_do_not(self):
         main = self.repo("main")
         (main / ".git/worktrees/side").mkdir(parents=True)
@@ -131,9 +140,10 @@ class ScopeTest(unittest.TestCase):
     def test_bad_settings_stop_instead_of_sharing(self):
         one = self.repo("one")
         self.cli(one, A, "scope", "project")
-        for content in ("{", '{"scope": "everyone"}', "[]"):
+        for content in ("{", '{"scope": "everyone"}', "[]", "{}", '{"scope": null}'):
             (self.home / ".modelogue/settings.json").write_text(content)
             self.assertIn("settings.json", self.cli(one, A, "send", B, "x", code=2))
+        self.assertEqual(self.cli(one, A, "scope", "project")["scope"], "project")
 
     def test_model_settings_stay_shared(self):
         one = self.repo("one")
@@ -155,6 +165,13 @@ class ScopeTest(unittest.TestCase):
         shutil.copytree(SCRIPTS, self.root / "download/scripts", ignore=shutil.ignore_patterns("__pycache__"))
         for skill in (SCRIPTS.parent, self.root / "download"):
             self.assertIn("--project", self.server(skill, "--folder", ".", scripts=skill / "scripts").stderr)
+
+    def test_server_names_its_inbox(self):
+        one = self.repo("one")
+        for scope in ("global", None):
+            self.assertNotIn("inbox is", mcp_server.instructions(B, scopes.resolve(scope, one), scope))
+        self.assertIn("project one", mcp_server.instructions(B, scopes.resolve("project", one), "project"))
+        self.assertIn("not in a Git repository", mcp_server.instructions(B, scopes.resolve("project", self.root), "project"))
 
     def test_server_uses_the_open_folder(self):
         one = self.repo("one")

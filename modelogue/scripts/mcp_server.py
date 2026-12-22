@@ -19,7 +19,17 @@ INSTRUCTIONS = (
 )
 
 
-def build(adapter, place=None):
+def instructions(me, place, scope):
+    text = INSTRUCTIONS.format(me=me)
+    if place and place.scope != "global":
+        text += f" This inbox is only for the {place.scope} {place.name}. Other inboxes cannot be reached from here."
+    elif place and scope not in (None, "global"):
+        text += (" The open folder is not in a Git repository, so this inbox is the global one, shared with every "
+                 "session outside a separate inbox. Tell your user before sending project details.")
+    return text
+
+
+def build(adapter, guidance=None):
     try:
         import anyio
         try:
@@ -32,10 +42,7 @@ def build(adapter, place=None):
     except ImportError as error:
         raise ValueError("The MCP server requires the MCP SDK. Install with python -m pip install mcp") from error
 
-    instructions = INSTRUCTIONS.format(me=adapter.me)
-    if place and place.scope != "global":
-        instructions += f" This inbox is only for the {place.scope} {place.name}. Other inboxes cannot be reached from here."
-    server = Server("modelogue", instructions=instructions, log_level="WARNING")
+    server = Server("modelogue", instructions=guidance or INSTRUCTIONS.format(me=adapter.me), log_level="WARNING")
 
     def tool(read_only=False, open_world=False):
         hints = ToolAnnotations(**dict(readOnlyHint=read_only, destructiveHint=False, openWorldHint=open_world))
@@ -140,7 +147,8 @@ def main():
         if place:
             scopes.prepare(place)
         server = build(Adapter(args.me, folder=place.folder if place else args.board, allowance=allowance,
-                               settings=scopes.home() if place else None), place)
+                               settings=scopes.home() if place else None),
+                       instructions(args.me, place, scopes.saved() if place else None))
     except ValueError as error:
         parser.error(str(error))
     server.run("stdio")

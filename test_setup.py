@@ -183,8 +183,10 @@ class SetupTest(unittest.TestCase):
 
     def test_codex_settings_missing_from_its_output_are_kept(self):
         self.run_setup("--apply", "--client", "codex", "--session", "first")
+        command, *args = self.commands()["codex"]
         (self.root / "codex/config.toml").write_text(
-            '[mcp_servers.modelogue]\ncommand = "x"\nenabled = true\ndefault_tools_approval_mode = "prompt"\n'
+            f"[mcp_servers.modelogue]\ncommand = {json.dumps(command)}\nargs = {json.dumps(args)}\n"
+            'enabled = true\ndefault_tools_approval_mode = "prompt"\n'
             '[mcp_servers.modelogue.tools.send]\napproval_mode = "approve"\n')
         output = self.run_setup("--apply", "--client", "codex", "--session", "second")
         self.assertIn("left alone", output)
@@ -262,8 +264,17 @@ class SetupTest(unittest.TestCase):
     @unittest.skipUnless(sys.version_info >= (3, 11), "Reading Codex settings needs tomllib")
     def test_an_empty_tool_list_is_a_setting(self):
         self.run_setup("--apply", "--client", "codex", "--session", "first")
-        (self.root / "codex/config.toml").write_text('[mcp_servers.modelogue]\ncommand = "x"\nenabled_tools = []\n')
+        (self.root / "codex/config.toml").write_text('[mcp_servers.modelogue]\nenabled_tools = []\n')
         self.assertIn("left alone", self.run_setup("--apply", "--client", "codex", "--session", "second"))
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), "Reading Codex settings needs tomllib")
+    def test_undo_never_removes_an_entry_codex_did_not_report(self):
+        self.run_setup("--apply", "--client", "codex", "--session", "first")
+        (self.root / "codex/config.toml").write_text('[mcp_servers.modelogue]\ncommand = "other"\n')
+        before = self.snapshot()
+        for args in (["--undo"], ["--session", "second"]):
+            self.assertIn("another settings file", self.run_setup("--apply", "--client", "codex", *args))
+            self.assertEqual(self.snapshot(), before)
 
     def test_older_entries_that_follow_project_settings_are_reported(self):
         entry = dict(command="uv", args=["run", "--no-project", "python", str(guided_setup.SERVER), "--me", "Codex | old"])

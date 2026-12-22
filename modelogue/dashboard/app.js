@@ -210,11 +210,14 @@ async function places() {
 }
 $("place").onchange = () => {
   request++;
+  // Clear at once, so a slow or failed request never shows one inbox under another's name.
   current = undefined;
+  all = [];
   page = [];
   version = "";
-  $("heading").replaceChildren();
-  $("stats").replaceChildren();
+  list();
+  for (const id of ["heading","stats","messages","shown"]) $(id).replaceChildren();
+  $("older").hidden = true;
   refresh(true);
 };
 $("search").oninput = list;
