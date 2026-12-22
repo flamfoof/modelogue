@@ -11,6 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).parent / "modelogue/scripts/board.py"
 
@@ -55,6 +56,32 @@ with tempfile.TemporaryDirectory() as home:
              "--budget", "1", "Test invalid configuration", ok=False)
     assert not (config.parent / "board.sqlite3").exists()
     assert call("Codex | review", "inbox") == []
+
+
+with tempfile.TemporaryDirectory() as home:
+    folder = Path(home)
+    with patch.dict(os.environ, CODEX_HOME=home, CLAUDE_CONFIG_DIR=home):
+        call("Codex", "models", "--list", ok=False)
+        (folder / "models_cache.json").write_text(json.dumps(dict(fetched_at="today", models=[
+            dict(slug="sol", visibility="list", supported_reasoning_levels=[dict(effort="low")]),
+            dict(slug="private", visibility="hide")])))
+        assert call("Codex", "models", "--list")["models"] == {"sol": ["low"]}
+        assert call("Codex", "models", "--init", "sol", "--effort", "low")["model"] == "sol"
+        cache = folder / "cache/model-catalog"
+        cache.mkdir(parents=True)
+        for index, name in enumerate(["older", "newer"], start=1):
+            model = dict(id=name, thinking=dict(effort_options=[dict(id="low")]))
+            data = dict(surface="cc", state=dict(model=name), config=dict(models=[model]))
+            (cache / f"{index}.json").write_text(json.dumps(dict(fetchedAt=index, catalog=data)))
+        assert call("Claude", "models", "--init")["model"] == "newer"
+        config = folder / ".modelogue/models.json"
+        previous = config.read_bytes()
+        call("Claude", "models", "--init", ok=False)
+        call("Codex", "models", "--init", "private", ok=False)
+        call("Codex", "models", "--init", "sol", "--effort", "high", ok=False)
+        assert config.read_bytes() == previous
+        assert call("Codex | review", "models")["model"] == "sol"
+        assert not (folder / ".modelogue/board.sqlite3").exists()
 
 
 def age(minutes):

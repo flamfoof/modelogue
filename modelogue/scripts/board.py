@@ -190,7 +190,11 @@ def main():
     parser.add_argument("--me", required=True, type=address)
     actions = parser.add_subparsers(dest="action", required=True)
     inbox = actions.add_parser("inbox")
-    actions.add_parser("models", help="Show discussion model and effort for --me without launching a client")
+    models = actions.add_parser("models", help="Inspect or initialize local discussion settings")
+    mode = models.add_mutually_exclusive_group()
+    mode.add_argument("--list", action="store_true", help="Show the client's cached models and efforts")
+    mode.add_argument("--init", nargs="?", const="current", metavar="ID", help="Pin the client selection or a listed ID")
+    models.add_argument("--effort", help="Effort to save with --init")
     chat = actions.add_parser("converse", help="Run a bounded Claude and Codex discussion")
     chat.add_argument("--with", dest="peer", required=True, type=address)
     chat.add_argument("--cc", action="append", type=address, default=[], help="Additional named speaker")
@@ -273,11 +277,18 @@ def main():
         if args.action in ("models", "converse"):
             import model_settings
             path = folder / "models.json"
-            args.profiles = model_settings.load(path)
             if args.action == "models":
-                settings = model_settings.resolve(args.profiles, args.me)
+                if args.effort is not None and args.init is None:
+                    parser.error("--effort requires --init")
+                if args.init is not None:
+                    settings = model_settings.initialize(path, args.me, args.init, args.effort)
+                else:
+                    settings = model_settings.resolve(model_settings.load(path), args.me)
+                    if args.list:
+                        settings.update(model_settings.catalog(args.me.split(" | ")[0].lower()))
                 print(json.dumps(dict(address=args.me, file=str(path), **settings)))
                 return
+            args.profiles = model_settings.load(path)
         if args.action == "converse":
             from conversation import converse
             encoding = load_tokenizer()

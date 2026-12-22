@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
 """Modelogue discussion settings, independent of the host client's configuration."""
 import json
+import os
 import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
 
 
 EFFORTS = {
@@ -48,3 +52,78 @@ def resolve(profiles, address):
     # Null delegates to the CLI. Preserve the previous Claude low-effort default.
     defaults = {"model": None, "effort": "low" if client == "claude" else None}
     return defaults | profiles.get(client, {}) | profiles.get(key, {})
+
+
+def catalog(client):
+    """Read just the local picker data. Never start a client to populate a cache."""
+    home = Path.home()
+    selected = None
+    try:
+        if client == "codex":
+            folder = Path(os.environ.get("CODEX_HOME") or home / ".codex")
+            cache = json.loads((folder / "models_cache.json").read_bytes())
+            fetched = cache["fetched_at"]
+            models = {m["slug"]: [e["effort"] for e in m["supported_reasoning_levels"]]
+                      for m in cache["models"] if m.get("visibility") == "list"}
+            try:
+                import tomllib
+                with (folder / "config.toml").open("rb") as stream:
+                    selected = tomllib.load(stream).get("model")
+            except (ImportError, OSError, ValueError):
+                pass  # Python 3.10 can still list models and select an explicit ID.
+        else:
+            folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
+            latest = None
+            for path in (folder / "cache/model-catalog").glob("*.json"):
+                try:
+                    entry = json.loads(path.read_bytes())
+                except (OSError, ValueError):
+                    continue
+                data = entry.get("catalog", {}) if isinstance(entry, dict) else {}
+                if data.get("surface") != "cc" or "state" not in data:
+                    continue
+                if latest is None or entry["fetchedAt"] > latest["fetchedAt"]:
+                    latest = entry
+            if latest is None:
+                raise ValueError("No Claude Code catalog")
+            fetched = datetime.fromtimestamp(latest["fetchedAt"] / 1000, timezone.utc).isoformat()
+            data = latest["catalog"]
+            selected = data["state"].get("model")
+            models = {m["id"]: [e["id"] for e in (m.get("thinking") or {}).get("effort_options", [])]
+                      for m in data["config"]["models"]}
+        if not models:
+            raise ValueError("Empty catalog")
+        models = {name: [level for level in levels if level in EFFORTS[client]]
+                  for name, levels in models.items() if isinstance(name, str)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
+        raise ValueError(f"No readable {client} catalog. Open the client's model picker and retry.") from error
+    return dict(fetched_at=fetched, client_selection=selected if selected in models else None, models=models)
+
+
+def initialize(path, address, selection, effort):
+    profiles = load(path)
+    key = address.lower()
+    client = key.split(" | ")[0]
+    current = resolve(profiles, address)
+    if selection == "current" and current["model"]:
+        raise ValueError("A model is already pinned. Specify an explicit ID to change it.")
+    available = catalog(client)
+    model = available["client_selection"] if selection == "current" else selection
+    if not model or model not in available["models"]:
+        raise ValueError("Choose a visible model ID from models --list")
+    if effort is None:
+        effort = current["effort"]
+    levels = available["models"][model]
+    if effort and levels and effort not in levels:
+        raise ValueError(f"{model} does not list effort {effort}")
+    profiles[key] = dict(model=model, effort=effort)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        candidate = Path(tmp.name)
+    try:
+        candidate.write_text(json.dumps(profiles, indent=2) + "\n", encoding="utf-8")
+        load(candidate)  # Validate discovered values before replacing any user settings.
+        candidate.replace(path)
+    finally:
+        candidate.unlink(missing_ok=True)
+    return profiles[key]

@@ -96,6 +96,26 @@ With no file, both isolated CLIs choose their own model. Claude uses low effort 
 python modelogue/scripts/board.py --me "Claude | review" models
 ```
 
+### Discover and initialize
+
+`models --list` reads the client's local picker cache on demand. It shows the fetch time, known selection, visible model IDs and recognized effort levels. It makes no model calls and changes no settings. Open the client's picker to refresh its cache if the results look stale. Cache formats can change between client versions.
+
+```powershell
+python modelogue/scripts/board.py --me "Claude" models --list
+python modelogue/scripts/board.py --me "Codex" models --list
+```
+
+To pin the detected selection for a client, use `models --init`. This snapshots the selection once and refuses to replace a pin unless you specify a model ID. An explicit ID also works when automatic selection is unavailable. The examples below change only Modelogue settings.
+
+```powershell
+python modelogue/scripts/board.py --me "Claude" models --init --effort low
+python modelogue/scripts/board.py --me "Codex | review" models --init gpt-6.2-sol --effort low
+```
+
+Claude selection comes from the latest full Claude Code picker snapshot. Codex selection uses the top-level model in its user config on Python 3.11+. An interactive session can override either. A client selection can differ from the isolated discussion default. Use `null` in the file to resume following CLI defaults.
+
+### Edit the settings file
+
 For example, to use a client alias for Claude, a specific model ID for Codex, and higher effort only for one reviewer, save the following as `models.json`. Use IDs or aliases supported by your installed clients.
 
 ```json
