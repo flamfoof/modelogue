@@ -37,7 +37,7 @@ The result includes the last proposal as `answer`, the usage, and why it stopped
 | `turn_limit`, `budget`, `agent_budget`, `usage_limit` | A limit was reached |
 | `error` | A client failed. It is not retried. |
 
-If `usage_complete` is false, a call was not measured and the total is too low. On Windows, a Claude or Codex installed through npm can also keep working for a while after the two-minute limit for one turn, and that use is not counted. The [dashboard](dashboard.md) keeps the transcript and usage. Add more Claude or Codex sessions with `--cc`.
+If `usage_complete` is false, a call was not measured and the total is too low. This happens when a turn passes its two-minute limit and is stopped. The [dashboard](dashboard.md) keeps the transcript and usage. Add more Claude or Codex sessions with `--cc`.
 
 ## Communication profiles
 
@@ -67,7 +67,7 @@ uv run --no-project --with tiktoken python modelogue/scripts/benchmark.py --run 
 
 The first command only prints the plan. The second gives Claude and Codex three small tasks at each profile and **uses your quota**. The usage limit covers the whole benchmark, although the last call can go over it. A task passes only if both agree on the known correct answer.
 
-Results show success, time, tokens and any cost the client reports, and are saved in `~/.modelogue`. Three easy tasks reveal only large differences, so use `--repeat` before drawing conclusions. The averages include tasks that failed or were cut off by a limit, which can make a profile look cheaper than it is. If any task did not end with `agreed`, compare the individual results in the saved file.
+Results show success, time, tokens and any cost the client reports, and are saved in `~/.modelogue`. Three easy tasks reveal only large differences, so use `--repeat` before drawing conclusions. Tasks that stop with an error or reach the usage limit are left out of the averages and counted below the table.
 
 ## Choose a model
 

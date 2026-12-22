@@ -31,15 +31,12 @@ Every option is in the [command reference](commands.md#guided-setup).
 Running setup again is safe. It leaves these alone and tells you:
 
 - an MCP entry named `modelogue` that runs something else
-- an entry you customized, when you ask for a new session name
+- an entry you customized, when you ask for a new session name. This includes Codex tool approvals you saved. Edit the name after `--me` in that entry yourself.
 - a Claude Code entry in `.mcp.json` or your user settings, unless you give a session name
 - a separate copy of the skill
 - a pinned model, even if your client no longer lists it
 
-**Two things to know**
-
-- **New Codex session name:** this replaces the Codex entry and drops tool approvals you saved for Modelogue. Codex does not report those approvals, so setup cannot warn you. To keep them, edit the name after `--me` in `~/.codex/config.toml` yourself.
-- **Projects you do not trust:** on Windows, setup can start a file named `claude.cmd` or `codex.cmd` from the folder you run it in. For a project from someone else, run setup from the Modelogue folder and add `--project "C:/path/to/project"`.
+With Python 3.10, setup cannot read all Codex settings, so it never renames an existing Codex entry.
 
 ## Approval prompts
 
