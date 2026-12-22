@@ -153,6 +153,12 @@ def main():
     parser.add_argument("--me", required=True, type=address)
     actions = parser.add_subparsers(dest="action", required=True)
     inbox = actions.add_parser("inbox")
+    chat = actions.add_parser("converse", help="Run a bounded Claude and Codex discussion")
+    chat.add_argument("--with", dest="peer", required=True, type=address)
+    chat.add_argument("--turns", required=True, type=int, help="Maximum total model calls")
+    chat.add_argument("--budget", required=True, type=int, help="Total o200k_base message tokens including task")
+    chat.add_argument("--usage-limit", type=int, help="Stop between turns at this reported provider usage")
+    chat.add_argument("task")
     wake = actions.add_parser("wake", help="Run one local command with a direct message on stdin")
     wake.add_argument("--from", dest="peer", required=True, type=address)
     wake.add_argument("command", nargs=argparse.REMAINDER, help="-- executable [arguments...]")
@@ -184,6 +190,13 @@ def main():
     for command in (send, reply, inbox, past):
         command.add_argument("--tokens", action="store_true", help="Report o200k_base body or page tokens on stderr")
     args = parser.parse_args()
+    if args.action == "converse":
+        agents = {name.split(" | ")[0].lower() for name in (args.me, args.peer) if "|" in name}
+        if agents != {"claude", "codex"}:
+            parser.error("converse requires named Claude and Codex addresses")
+        if not args.task.strip() or args.turns < 1 or args.budget < 1 or (
+                args.usage_limit is not None and args.usage_limit < 1):
+            parser.error("Provide a nonempty task and positive conversation limits")
     if args.wait is not None and not 1 <= args.wait <= 86400:
         parser.error("--wait must be between 1 and 86400 seconds")
     if args.action == "wake":
@@ -197,6 +210,16 @@ def main():
         parser.error("--max-tokens must be positive")
     folder = Path.home() / ".modelogue"
     try:
+        if args.action == "converse":
+            from conversation import converse
+            encoding = load_tokenizer()
+            folder.mkdir(mode=0o700, exist_ok=True)
+            with closing(sqlite3.connect(folder / "board.sqlite3")) as db:
+                report = converse(db, args, encoding, run)
+            print(json.dumps(report))
+            if report["stop"] == "error":
+                raise SystemExit(1)
+            return
         tokenizer = load_tokenizer() if args.tokens or args.max_tokens else None
         if tokenizer and args.action in ("send", "reply"):
             size = len(tokenizer.encode_ordinary(args.body))
