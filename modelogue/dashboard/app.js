@@ -113,6 +113,11 @@ function draw() {
     const meta = ["#"+msg.id];
     if (msg.reply_to) meta.push("Reply to #"+msg.reply_to);
     if (turn?.usage_tokens != null) meta.push(fmt(turn.usage_tokens)+" tokens");
+    if (turn?.requested) {
+      meta.push("Requested "+(turn.requested.model || "client default"),
+        "Effort "+(turn.requested.effort || "client default"),
+        turn.reported_models?.length ? "Reported "+turn.reported_models.join(", ") : "Model unreported");
+    }
     if (!t.members && !msg.handled_by) meta.push("Pending");
     body.append(row(el("b","",who),el("small","",session(msg.sender)),time),
       el("p","",msg.body),el("div","meta",meta.join("  ·  ")));

@@ -31,6 +31,32 @@ def status(address):
     return {s["address"].lower(): s["status"] for s in rows}[address.lower()]
 
 
+with tempfile.TemporaryDirectory() as home:
+    config = Path(home) / ".modelogue/models.json"
+    assert call("Claude", "models")["effort"] == "low"
+    assert call("Codex", "models")["model"] is None
+    assert not config.parent.exists()
+    config.parent.mkdir()
+    config.write_text(json.dumps({
+        "Codex": {"model": "future-sol", "effort": "low"},
+        "Codex|Review": {"effort": "high"},
+        "Claude": {"model": "opus"},
+        "Claude | QA": {"model": None, "effort": None},
+    }))
+    settings = call("codex | REVIEW", "models")
+    assert (settings["model"], settings["effort"]) == ("future-sol", "high")
+    assert call("Codex | other", "models")["effort"] == "low"
+    assert call("Claude | QA", "models")["model"] is None
+    assert call("Claude | QA", "models")["effort"] is None
+    for bad in ("{", "[]", '{"Claude":{"effort":"ultra"}}', '{"Codex":{"model":"--help"}}',
+                '{"Codex":{"effrot":"low"}}', '{"Claude":{},"claude":{}}'):
+        config.write_text(bad)
+        call("Codex | review", "converse", "--with", "Claude | QA", "--turns", "1",
+             "--budget", "1", "Test invalid configuration", ok=False)
+    assert not (config.parent / "board.sqlite3").exists()
+    assert call("Codex | review", "inbox") == []
+
+
 def age(minutes):
     """Backdate all presence rows; the CLI has no clock override."""
     with closing(sqlite3.connect(Path(home) / ".modelogue/board.sqlite3")) as db, db:

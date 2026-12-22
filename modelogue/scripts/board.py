@@ -190,6 +190,7 @@ def main():
     parser.add_argument("--me", required=True, type=address)
     actions = parser.add_subparsers(dest="action", required=True)
     inbox = actions.add_parser("inbox")
+    actions.add_parser("models", help="Show discussion model and effort for --me without launching a client")
     chat = actions.add_parser("converse", help="Run a bounded Claude and Codex discussion")
     chat.add_argument("--with", dest="peer", required=True, type=address)
     chat.add_argument("--cc", action="append", type=address, default=[], help="Additional named speaker")
@@ -269,6 +270,14 @@ def main():
         parser.error("--max-tokens must be positive")
     folder = Path.home() / ".modelogue"
     try:
+        if args.action in ("models", "converse"):
+            import model_settings
+            path = folder / "models.json"
+            args.profiles = model_settings.load(path)
+            if args.action == "models":
+                settings = model_settings.resolve(args.profiles, args.me)
+                print(json.dumps(dict(address=args.me, file=str(path), **settings)))
+                return
         if args.action == "converse":
             from conversation import converse
             encoding = load_tokenizer()

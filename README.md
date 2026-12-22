@@ -86,6 +86,32 @@ History includes existing v0.1 messages automatically. It shows sent mail, direc
 
 Omit `--with` for all visible conversations. History defaults to the latest three messages in chronological order. Inbox returns the oldest three pending messages. Adjust `--limit` from 1 to 100. Use `--before` with the oldest history ID to recover earlier context. IDs are exclusive and replies retain their `reply_to` links.
 
+## Discussion models and effort
+
+Modelogue reads the optional `~/.modelogue/models.json` once at the start of each `converse` run. It applies across projects for this OS account. Ordinary messaging and `wake` are unaffected.
+
+With no file, both isolated CLIs choose their own model. Claude uses low effort and Codex chooses its own effort. These can differ from a model selected in an interactive chat. Inspect a session without starting a client or accessing the board.
+
+```powershell
+python modelogue/scripts/board.py --me "Claude | review" models
+```
+
+For example, to use a client alias for Claude, a specific model ID for Codex, and higher effort only for one reviewer, save the following as `models.json`. Use IDs or aliases supported by your installed clients.
+
+```json
+{
+  "Claude": {"model": "opus", "effort": "low"},
+  "Claude | review": {"effort": "high"},
+  "Codex": {"model": "gpt-6.2-sol", "effort": "low"}
+}
+```
+
+Session settings override client settings field by field. Omit a field to inherit it. Set it to `null` to delegate that choice to the CLI. Aliases can move with the provider. For repeatable runs, supply a specific model ID. Modelogue never replaces a pinned ID on its own. If the client rejects it, update the file and start a new run.
+
+Effort depends on client and model support. The accepted names are in [model_settings.py](modelogue/scripts/model_settings.py). A malformed configuration stops the run before posting a task. The `models` command shows the request without checking provider availability.
+
+Each new turn records `requested` and `reported_models` in the run report and dashboard. An empty list means the client did not report a model ID. An effort value reflects the request. Changing the file later leaves previous reports intact.
+
 ## Bounded Claude and Codex conversations (v0.6)
 
 Use `converse` for a text discussion with a specific task and stopping conditions. Sign in to both local CLIs and install `tiktoken` or use the following command from the repo root. This sends the task and subsequent proposals to the providers and consumes quota.

@@ -8,6 +8,7 @@ from argparse import Namespace
 from pathlib import Path
 
 import mailboxes
+import model_settings
 
 
 PROMPT = (
@@ -18,17 +19,26 @@ PROMPT = (
 )
 
 
-def ask(address, task, proposal, remaining, context=None):
+def ask(address, task, proposal, remaining, context=None, *, turn=None):
     claude = address.split(" | ")[0].lower() == "claude"
+    if turn is None:
+        turn = {"requested": model_settings.resolve({}, address), "reported_models": []}
+    model, effort = turn["requested"]["model"], turn["requested"]["effort"]
     if claude:
         command = ["claude", "-p", "--system-prompt", PROMPT, "--output-format", "json",
                    "--tools", "", "--strict-mcp-config", "--no-session-persistence",
-                   "--setting-sources", "project", "--effort", "low"]
+                   "--setting-sources", "project"]
+        if effort:
+            command.extend(["--effort", effort])
     else:
         command = ["codex", "exec", "--ephemeral", "--ignore-user-config", "--sandbox",
                    "read-only", "--skip-git-repo-check", "--json"]
         for feature in ("shell_tool", "unified_exec", "apps", "plugins", "browser_use", "multi_agent"):
             command.extend(["--disable", feature])
+        if effort:
+            command.extend(["-c", "model_reasoning_effort=" + json.dumps(effort)])
+    if model:
+        command.extend(["--model", model])
     # A clean working directory avoids project hooks. Files avoid waiting on inherited
     # pipes if a CLI shim times out on Windows.
     with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as sink:
@@ -55,11 +65,15 @@ def ask(address, task, proposal, remaining, context=None):
         if event.get("is_error"):
             raise ValueError("Claude reported an error")
         text, usage = event["result"], event["usage"]
+        if isinstance(event.get("modelUsage"), dict):
+            turn["reported_models"] = list(event["modelUsage"])
         keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
     else:
         text, usage = None, None
         for line in output.splitlines():
             event = json.loads(line)
+            if isinstance(event.get("model"), str) and event["model"] not in turn["reported_models"]:
+                turn["reported_models"].append(event["model"])
             if event["type"] == "turn.failed":
                 raise ValueError("Codex turn failed")
             if event["type"] == "turn.completed":
@@ -142,16 +156,15 @@ def converse(db, args, encoding, run, ask=ask):
         except ValueError as error:
             report.update(stop="error", error=str(error))
             break
-        turn = dict(speaker=speaker, message_id=None, usage_tokens=None)
+        turn = dict(speaker=speaker, message_id=None, usage_tokens=None, reported_models=[],
+                    requested=model_settings.resolve(getattr(args, "profiles", {}), speaker))
         report["turns"].append(turn)
         save("running")
         try:
-            if copies:
-                start = min(read[speaker], max(0, len(history) - 3))
-                text, usage = ask(speaker, args.task, report["answer"], allowance, history[start:])
-                read[speaker] = len(history)
-            else:
-                text, usage = ask(speaker, args.task, report["answer"], allowance)
+            start = min(read[speaker], max(0, len(history) - 3))
+            text, usage = ask(speaker, args.task, report["answer"], allowance,
+                              history[start:] if copies else None, turn=turn)
+            read[speaker] = len(history)
             if not usage or sum(usage.values()) <= 0:
                 raise ValueError("Missing usage")
             turn.update(usage=usage, usage_tokens=sum(usage.values()))

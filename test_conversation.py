@@ -29,7 +29,7 @@ class ConversationTest(unittest.TestCase):
         encoding = SimpleNamespace(encode_ordinary=list)  # One token per character.
         replies, calls = iter(answers), []
 
-        def ask(address, task, proposal, remaining, history=None):
+        def ask(address, task, proposal, remaining, history=None, *, turn):
             calls.append((address, task, proposal, remaining))
             answer = next(replies, None)
             if answer is None:
@@ -65,7 +65,7 @@ class ConversationTest(unittest.TestCase):
         self.assertNotIn("answer", saved)
 
     def test_group_revision_resets_votes(self):
-        third = "Gemini | simulated"
+        third = "Claude | simulated"
         report, calls, rows = self.converse("one", "AGREE", "two", "AGREE", "AGREE",
                                             cc=[third], turns=8)
         self.assertEqual([c[0] for c in calls], [PEER, third, ME, PEER, third])
@@ -82,7 +82,7 @@ class ConversationTest(unittest.TestCase):
 
     def test_deletion_during_call_preserves_usage(self):
         args = SimpleNamespace(me=ME, peer=PEER, task=TASK, turns=4, budget=100, usage_limit=None)
-        def ask(*_):
+        def ask(*_, turn):
             with self.db:
                 self.db.execute("INSERT INTO mailbox_state VALUES (?, 'deleted')", (ME,))
             return "new", {"input": 3}
@@ -143,12 +143,15 @@ class ConversationTest(unittest.TestCase):
         task = "Never put peer data in argv"
         def fake_client(command, *, stdin, stdout, **kwargs):
             self.assertNotIn(task, " ".join(command))
+            self.assertNotIn("--model", command)
             self.assertEqual(json.load(stdin)["task"], task)
             usage = dict(input_tokens=11, output_tokens=3)
             if command[0] == "claude":
+                self.assertEqual(command[command.index("--effort") + 1], "low")
                 usage.update(cache_creation_input_tokens=4, cache_read_input_tokens=7)
                 stdout.write(json.dumps(dict(result="answer", usage=usage)).encode())
             else:
+                self.assertFalse(any("model_reasoning_effort=" in arg for arg in command))
                 usage["cached_input_tokens"] = 7
                 usage["cache_write_input_tokens"] = 1
                 stdout.write(b'{"type":"item.completed","item":{"type":"agent_message","text":"AGREE"}}\n')
@@ -160,6 +163,37 @@ class ConversationTest(unittest.TestCase):
                              ("answer", dict(input=11, cache_read=7, cache_write=4, output=3)))
             self.assertEqual(conversation.ask(ME, task, "answer", 10),
                              ("AGREE", dict(input=3, cache_read=7, cache_write=1, output=3)))
+
+    def test_model_requests_and_provider_reports_are_distinct(self):
+        args = SimpleNamespace(me=ME, peer=PEER, task=TASK, turns=2, budget=100, usage_limit=None,
+                               profiles={"claude": {"model": "opus", "effort": "medium"},
+                                         "codex": {"model": "example-sol", "effort": "low"}})
+        def client(command, *, stdout, **kwargs):
+            requested = command[command.index("--model") + 1]
+            usage = dict(input_tokens=5, output_tokens=2)
+            if command[0] == "claude":
+                self.assertEqual(requested, "opus")
+                self.assertEqual(command[command.index("--effort") + 1], "medium")
+                usage.update(cache_read_input_tokens=0, cache_creation_input_tokens=0)
+                stdout.write(json.dumps(dict(result="Plan", usage=usage,
+                                             modelUsage={"resolved-opus": {}})).encode())
+            else:
+                self.assertEqual(requested, "example-sol")
+                self.assertIn('model_reasoning_effort="low"', command)
+                stdout.write(b'{"type":"item.completed","item":{"type":"agent_message","text":"AGREE"}}\n')
+                stdout.write(json.dumps(dict(type="turn.completed", usage=usage)).encode())
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(conversation.subprocess, "run", client):
+            report = conversation.converse(self.db, args, SimpleNamespace(encode_ordinary=list), board.run)
+        self.assertEqual(report["stop"], "agreed")
+        first, second = report["turns"]
+        self.assertEqual(first["requested"], args.profiles["claude"])
+        self.assertEqual(first["reported_models"], ["resolved-opus"])
+        self.assertEqual(second["requested"], args.profiles["codex"])
+        self.assertEqual(second["reported_models"], [])
+        saved = json.loads(self.db.execute("SELECT report FROM conversation_runs").fetchone()[0])
+        self.assertEqual(saved["turns"], report["turns"])
 
     def test_usage_threshold_stops_before_next_call(self):
         for limit in (50, 60):
