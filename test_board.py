@@ -16,7 +16,7 @@ def call(me, *args, ok=True):
     result = subprocess.run(
         [sys.executable, SCRIPT, "--me", me, *args],
         env=dict(os.environ, HOME=home, USERPROFILE=home),
-        capture_output=True, text=True,
+        capture_output=True, encoding="utf-8",
     )
     assert result.returncode == (0 if ok else 2), result
     return json.loads(result.stdout) if ok else result.stderr
@@ -149,4 +149,51 @@ with tempfile.TemporaryDirectory() as home:
     for limit in ("0", "101"):
         call(reader, "history", "--limit", limit, ok=False)
 
-    print("Inbox, routing, replies, claims, concurrent sends, sessions and history passed")
+    # Compact output is the same mail as a header plus rows, and claims nothing.
+    fields = ["id", "sender", "recipient", "reply_to", "handled_by", "body"]
+
+    def compact(viewer, *args):
+        full = call(viewer, *args)
+        packed = call(viewer, *args, "--compact")
+        assert packed == ([fields] + [[m[f] for f in fields] for m in full] if full else []), packed
+        assert call(viewer, *args) == full
+        return packed
+
+    assert compact("Empty | one", "inbox") == compact("Empty | one", "history") == []
+    tricky = 'Žluťoučký 🐎 "quoted", \'single\' \\ [1,2]\nnext\tline'
+    asked = queue("Quill | a", "Reed | b", "Question")
+    answer = call("Reed | b", "reply", str(asked), tricky)["queued"]
+    pooled = queue("Reed | b", "Quill", tricky)
+    unread = [
+        [answer, "Reed | b", "Quill | a", asked, None, tricky],
+        [pooled, "Reed | b", "Quill", None, None, tricky],
+    ]
+    assert compact("Quill | a", "inbox") == [fields, *unread]
+    assert compact("Quill | a", "inbox", "--limit", "1") == [fields, unread[0]]
+    assert compact("Quill | c", "inbox") == [fields, unread[1]]
+    assert compact("Quill | a", "history") == [
+        fields, [asked, "Quill | a", "Reed | b", None, "Reed | b", "Question"], *unread]
+    compact(reader, "inbox")
+    page = compact(reader, "history", "--with", writer, "--before", str(ids[10]), "--limit", "4")
+    assert [row[0] for row in page[1:]] == ids[6:10]
+    assert compact(reader, "history", "--before", str(ids[0])) == []
+
+    call(reader, "inbox", "--limit", "0", ok=False)
+    call(reader, "send", writer, "bad", "--max-tokens", "0", ok=False)
+    try:
+        import tiktoken
+    except ImportError:
+        assert "tiktoken" in call(reader, "send", writer, "no fallback", "--max-tokens", "5", ok=False)
+        print("Token counting unavailable. Checked missing dependency handling.")
+    else:
+        body = tricky + " <|endoftext|>"
+        size = len(tiktoken.get_encoding("o200k_base").encode_ordinary(body))
+        budget = ["--max-tokens", str(size - 1)]
+        assert "Nothing sent" in call(reader, "reply", str(ids[0]), body, *budget, ok=False)
+        assert call(reader, "inbox")[0]["id"] == ids[0]
+        assert "Nothing sent" in call(reader, "send", writer, body, *budget, ok=False)
+        assert call(writer, "inbox") == []
+        call(reader, "reply", str(ids[0]), body, "--max-tokens", str(size), "--tokens")
+        assert call(writer, "inbox", "--tokens")[0]["body"] == body
+        print("Token budgets passed")
+    print("Inbox, routing, replies, claims, concurrent sends, sessions, history and compact passed")

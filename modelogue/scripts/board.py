@@ -2,6 +2,7 @@
 import argparse
 import json
 import sqlite3
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -18,6 +19,25 @@ def message_id(value):
     if not 1 <= number < 2**63:
         raise argparse.ArgumentTypeError("Expected a positive SQLite message ID")
     return number
+
+
+def render(result, compact):
+    if not compact or not result:
+        return json.dumps(result)
+    fields = ["id", "sender", "recipient", "reply_to", "handled_by", "body"]
+    rows = [[message[key] for key in fields] for message in result]
+    return json.dumps([fields, *rows], ensure_ascii=False, separators=(",", ":"))
+
+
+def load_tokenizer():
+    try:
+        import tiktoken
+    except ImportError as error:
+        raise ValueError("Token counts require tiktoken. Install with python -m pip install tiktoken") from error
+    try:
+        return tiktoken.get_encoding("o200k_base")
+    except Exception as error:
+        raise ValueError("Cannot load o200k_base. Check the tokenizer cache or network.") from error
 
 
 def history(db, args, inboxes):
@@ -68,7 +88,7 @@ def run(db, args):
     if args.action == "inbox":
         return [dict(row) for row in db.execute("""
             SELECT * FROM messages WHERE recipient IN (?, ?) AND handled_by IS NULL
-            ORDER BY id LIMIT 20""", inboxes)]
+            ORDER BY id LIMIT ?""", (*inboxes, args.limit))]
 
     if args.action != "ack" and not args.body.strip():
         raise ValueError("Empty message")
@@ -92,15 +112,18 @@ def run(db, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.set_defaults(tokens=False, max_tokens=None, compact=False)
     parser.add_argument("--me", required=True, type=address)
     actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser("inbox")
+    inbox = actions.add_parser("inbox")
     actions.add_parser("sessions", help="List known callers and last activity")
     actions.add_parser("leave", help="Mark this address offline until its next command")
     past = actions.add_parser("history", help="Read recent sent and received messages")
     past.add_argument("--with", dest="peer", type=address, help="Exact peer address")
     past.add_argument("--before", type=message_id, help="Only IDs below this message ID")
-    past.add_argument("--limit", type=int, default=20, help="Page size (1-100, default 20)")
+    for command in (past, inbox):
+        command.add_argument("--limit", type=int, default=20, help="Page size (1-100, default 20)")
+        command.add_argument("--compact", action="store_true", help="JSON rows with one header, no timestamps")
     send = actions.add_parser("send")
     send.add_argument("to", type=address)
     send.add_argument("body")
@@ -108,15 +131,34 @@ def main():
     reply = actions.add_parser("reply")
     reply.add_argument("id", type=message_id)
     reply.add_argument("body")
+    for command in (send, reply):
+        command.add_argument("--max-tokens", type=int, help="Reject longer bodies before sending")
+    for command in (send, reply, inbox, past):
+        command.add_argument("--tokens", action="store_true", help="Report o200k_base body or page tokens on stderr")
     args = parser.parse_args()
-    if args.action == "history" and not 1 <= args.limit <= 100:
+    if args.action in ("history", "inbox") and not 1 <= args.limit <= 100:
         parser.error("--limit must be between 1 and 100")
+    if args.max_tokens is not None and args.max_tokens < 1:
+        parser.error("--max-tokens must be positive")
     folder = Path.home() / ".modelogue"
     try:
+        tokenizer = load_tokenizer() if args.tokens or args.max_tokens else None
+        if tokenizer and args.action in ("send", "reply"):
+            size = len(tokenizer.encode_ordinary(args.body))
+            if args.max_tokens is not None and size > args.max_tokens:
+                parser.error(f"Body is {size} o200k_base tokens, limit {args.max_tokens}. Nothing sent.")
+            if args.tokens:
+                print(f"body_tokens={size} encoding=o200k_base", file=sys.stderr)
         folder.mkdir(mode=0o700, exist_ok=True)
         with closing(sqlite3.connect(folder / "board.sqlite3")) as db, db:
             result = run(db, args)
-        print(json.dumps(result))
+        output = render(result, args.compact)
+        if args.action in ("history", "inbox") and args.tokens:
+            size = len(tokenizer.encode_ordinary(output))
+            print(f"page_tokens={size} encoding=o200k_base", file=sys.stderr)
+        if args.compact:
+            sys.stdout.reconfigure(encoding="utf-8")
+        print(output)
     except (ValueError, OSError, sqlite3.Error) as error:
         parser.error(str(error))
 
