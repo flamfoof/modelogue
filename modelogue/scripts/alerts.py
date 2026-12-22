@@ -14,14 +14,16 @@ import random
 import re
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from programs import check_arguments, command_line, find, protected
+from programs import check_arguments, find, launch, protected
 
 HOURS, PER_HOUR, MOST = 12, 6, 100
+CODEX_SECONDS = 15
 LEASE = 20  # Longer than any delivery may take.
 ASSISTANT = ("CLAUDECODE", "CLAUDE_CODE_MESSAGING_SOCKET", "CODEX_THREAD_ID")
 
@@ -313,12 +315,15 @@ def queue_codex(thread, text):
     command = [program, "queue", "--thread", thread, "--message", text]
     try:
         check_arguments(program, command[1:])
-        done = subprocess.run(command_line(command), env=protected(), stdin=subprocess.DEVNULL,
-                              capture_output=True, timeout=15)
+        # Codex can leave a program running that keeps its output open. A pipe would wait for that one too.
+        with tempfile.TemporaryFile() as errors:
+            done = launch(command, timeout=CODEX_SECONDS, env=protected(), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=errors)
+            errors.seek(0)
+            lines = errors.read().decode(errors="replace").strip().splitlines()
     except subprocess.TimeoutExpired:
         raise OSError("codex did not answer in time") from None
     if done.returncode:
-        lines = done.stderr.decode(errors="replace").strip().splitlines()
         raise OSError(lines[0][:200] if lines else f"codex stopped with code {done.returncode}")
 
 
