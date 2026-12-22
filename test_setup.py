@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -223,6 +224,26 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(model_settings.load(self.settings), {"codex": {"model": "sol", "effort": "low"}})
         self.run_setup("--undo", ask=lambda prompt: "")
         self.assertEqual(len(self.entries()), 2)
+
+    def test_no_terminal_previews(self):
+        # NUL reports itself as a terminal on Windows.
+        result = subprocess.run([sys.executable, guided_setup.__file__, "--project", str(self.project), "--undo"],
+                                stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = subprocess.run([sys.executable, guided_setup.__file__, "--project", str(self.project), "--session",
+                                 "demo", "--client", "claude"], stdin=subprocess.DEVNULL, capture_output=True,
+                                encoding="utf-8", env=dict(os.environ, PATH=os.environ["PATH"] + os.pathsep + self.uv()))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Preview only", result.stdout)
+
+    def uv(self):
+        """The preview only needs to find a launcher, never to run it."""
+        name = "uv.cmd" if os.name == "nt" else "uv"
+        path = self.root / "tools" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("")
+        path.chmod(0o755)
+        return str(path.parent)
 
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "MCP SDK unavailable")
     def test_check_completes_a_handoff_off_the_real_board(self):

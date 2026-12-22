@@ -342,6 +342,9 @@ def main(argv=None, ask=None):
     args = parser.parse_args(argv)
     try:
         setup(args, ask)
+    except (EOFError, KeyboardInterrupt):
+        print("\nSetup cancelled.")
+        return 1
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Setup stopped: {error}")
         return 1
@@ -349,4 +352,5 @@ def main(argv=None, ask=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(ask=input if sys.stdin.isatty() else None))
+    # NUL reports itself as a terminal on Windows, so require one for output as well.
+    raise SystemExit(main(ask=input if sys.stdin.isatty() and sys.stdout.isatty() else None))
