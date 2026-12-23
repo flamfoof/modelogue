@@ -177,6 +177,55 @@ class SetupTest(unittest.TestCase):
         self.run_setup("--client", "codex", "--undo", "--apply")
         self.assertFalse(os.path.lexists(shared))
 
+    def test_a_shared_skill_stays_for_a_client_that_is_not_on_path(self):
+        self.antigravity()
+        self.run_setup("--apply")
+        for name in ("agy", "codex"):
+            program = next((self.root / "bin").glob(f"{name}*"))
+            program.rename(self.root / program.name)
+            other = "codex" if name == "agy" else "antigravity"
+            if name == "codex":  # Its commands are gone, so only its settings file can tell.
+                (self.root / "codex/config.toml").write_text('[mcp_servers.modelogue]\ncommand = "x"\n')
+            self.assertIn("still used by", self.run_setup("--client", other, "--undo", "--apply"))
+            self.assertTrue((self.skills()[1] / "SKILL.md").is_file())
+            (self.root / program.name).rename(program)
+            self.run_setup("--apply")
+
+    def test_a_shared_skill_stays_for_a_project_entry(self):
+        path = self.antigravity()
+        self.run_setup("--apply")
+        (self.project / ".agents").mkdir()
+        path.rename(self.project / ".agents/mcp_config.json")
+        self.assertIn("still used by Antigravity", self.run_setup("--client", "codex", "--undo", "--apply"))
+        self.assertTrue((self.skills()[1] / "SKILL.md").is_file())
+
+    def test_an_entry_that_changes_during_the_question_is_kept(self):
+        path = self.antigravity("{}")
+        other = json.dumps(dict(mcpServers=dict(modelogue=dict(command="other", args=["x"]))))
+
+        def meanwhile(place):
+            def ask(question):
+                if "Apply" not in question:
+                    return ""
+                place.parent.mkdir(exist_ok=True)
+                place.write_text(other)
+                return "y"
+            return ask
+        options = ("--client", "antigravity", "--scope", "project")
+        self.assertIn("changed", self.run_setup(*options, "--session", "demo", ask=meanwhile(path), code=1))
+        self.assertEqual(path.read_text(), other)
+        path.write_text("{}")
+        own = self.project / ".agents/mcp_config.json"
+        self.assertIn("changed", self.run_setup(*options, "--session", "demo", ask=meanwhile(own), code=1))
+        self.assertEqual(path.read_text(), "{}")
+        own.unlink()
+        self.run_setup(*options, "--session", "demo", "--apply")
+        for change in (["--session", "later"], ["--undo"]):
+            before = path.read_text()
+            self.assertIn("changed", self.run_setup(*options, *change, ask=meanwhile(path), code=1))
+            self.assertEqual(path.read_text(), other)
+            path.write_text(before)
+
     def test_a_missing_antigravity_is_only_mentioned_on_request(self):
         self.assertNotIn("Antigravity", self.run_setup())
         self.assertIn("Antigravity: not found", self.run_setup("--client", "antigravity", code=1))

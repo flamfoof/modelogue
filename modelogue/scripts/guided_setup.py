@@ -348,7 +348,28 @@ def plan_skill(client, undo, scope):
     return "change" if undo else "ok", f"skill link {path}", lambda: unlink(path)
 
 
+def in_use(client, project):
+    """True if this client may still have an entry, also when its command is not on PATH."""
+    try:
+        if client.elsewhere(project):
+            return True
+        if client is Codex and not find("codex"):
+            return (Codex.folder() / "config.toml").exists() and bool(Codex.saved())
+        return bool(client.registered(project))
+    except (ValueError, OSError):
+        return True  # Unreadable settings. Leaving a link behind does less harm than breaking a client.
+
+
 def plan_server(client, project, address, explicit, undo, scope):
+    def unchanged(action):
+        """Setup may have waited for an answer, and some clients overwrite an entry without a warning."""
+        def act():
+            if client.registered(project) != entry or client.elsewhere(project) != wider:
+                raise ValueError(f"The {client.label} MCP settings changed in the meantime. Nothing was replaced. "
+                                 "Run setup again")
+            action()
+        return act
+
     def confirm(action, expected):
         action()
         entry = client.registered(project)
@@ -357,9 +378,8 @@ def plan_server(client, project, address, explicit, undo, scope):
 
     if client is Codex and not client.elsewhere(project) and client.overridden(project):
         return "skip", "MCP entry named modelogue is overridden by another settings file, left alone", None
-    entry = client.registered(project)
+    entry, wider = client.registered(project), client.elsewhere(project)
     if entry is None:
-        wider = client.elsewhere(project)
         if undo:
             if wider and client is not Claude:
                 return "skip", f"MCP entry in {wider[1]}, left alone. Remove it by hand", None
@@ -373,18 +393,19 @@ def plan_server(client, project, address, explicit, undo, scope):
             text += f". This overrides {current} in {wider[1]}"
         command = server_command(address)
         check_arguments(find(client.program), command)
-        return "change", text, lambda: confirm(lambda: client.add(project, command), address)
+        return "change", text, unchanged(lambda: confirm(lambda: client.add(project, command), address))
     current = address_of(entry)
     if current is None and moved(entry):
         text = "MCP server entry for a Modelogue folder that no longer exists"
         if undo:
-            return "change", text, lambda: confirm(lambda: client.remove(project), None)
+            return "change", text, unchanged(lambda: confirm(lambda: client.remove(project), None))
         return "skip", f"{text}. Run --undo, then setup again", None
     if current is None:
         return "skip", "existing MCP entry named modelogue runs something else, left alone", None
     if undo:
         extra = f", including its {', '.join(extras(entry))}" if extras(entry) else ""
-        return "change", f"MCP server as {current} for {client.scope}{extra}", lambda: confirm(lambda: client.remove(project), None)
+        return "change", f"MCP server as {current} for {client.scope}{extra}", unchanged(
+            lambda: confirm(lambda: client.remove(project), None))
     if follows_project(entry):
         return "skip", (f"MCP entry for {current} lets uv follow settings in the open project, which could change what "
                         f'it runs. Add "--directory", "{SKILL.as_posix()}" after "run" in its arguments'), None
@@ -411,8 +432,8 @@ def plan_server(client, project, address, explicit, undo, scope):
             raise
 
     if current.lower() == address.lower():
-        return "change", f"MCP server as {current}, updated to follow the open folder, for {client.scope}", replace
-    return "change", f"MCP server address from {current} to {address} for {client.scope}", replace
+        return "change", f"MCP server as {current}, updated to follow the open folder, for {client.scope}", unchanged(replace)
+    return "change", f"MCP server address from {current} to {address} for {client.scope}", unchanged(replace)
 
 
 def describe_models(name, path, listing, address):
@@ -568,8 +589,7 @@ def setup(args, ask):
         addresses[name] = entry and address_of(entry) or address
         # Codex and Antigravity read the same skills folder.
         user = args.undo and next((other for key, other in CLIENTS.items() if key not in found
-                                   and other.skill() == client.skill() and find(other.program)
-                                   and address_of(other.registered(project) or {})), None)
+                                   and other.skill() == client.skill() and in_use(other, project)), None)
         steps.append((client.label, "skip", f"skill link {client.skill()} is still used by {user.label}, left alone", None)
                      if user else (client.label, *plan_skill(client, args.undo, scope)))
         steps.append((client.label, *plan_server(client, project, address, explicit, args.undo, scope)))
