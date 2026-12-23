@@ -349,15 +349,41 @@ def plan_skill(client, undo, scope):
 
 
 def in_use(client, project):
-    """True if this client may still have an entry, also when its command is not on PATH."""
+    """True if this client may still run this checkout, also when its command is not on PATH."""
     try:
-        if client.elsewhere(project):
-            return True
+        wider = client.elsewhere(project)
         if client is Codex and not find("codex"):
-            return (Codex.folder() / "config.toml").exists() and bool(Codex.saved())
-        return bool(client.registered(project))
+            entry = Codex.saved() if (Codex.folder() / "config.toml").exists() else None
+        else:
+            entry = client.registered(project)
+        found = [item for item in (entry, wider and wider[0]) if item]
+        return any(address_of(item) or not (item.get("command") or item.get("url")) for item in found)
     except (ValueError, OSError):
         return True  # Unreadable settings. Leaving a link behind does less harm than breaking a client.
+
+
+def user_of(skill, project, leaving=()):
+    """Return a client that still needs a skills folder which several clients share."""
+    sharing = {name: client for name, client in CLIENTS.items() if client.skill() == skill}
+    return len(sharing) > 1 and next((client for name, client in sharing.items()
+                                      if name not in leaving and in_use(client, project)), None)
+
+
+def plan_unlink(client, project, scope, leaving):
+    path = client.skill()
+
+    def kept(user):
+        return f"skill link {path} is still used by {user.label}, left alone"
+
+    def remove():
+        user = user_of(path, project)  # Look again, because setup waited for an answer.
+        if user:
+            return kept(user)
+        unlink(path)
+
+    state, text, _ = plan_skill(client, True, scope)
+    user = state == "change" and user_of(path, project, leaving)
+    return ("skip", kept(user), None) if user else (state, text, remove)
 
 
 def plan_server(client, project, address, explicit, undo, scope):
@@ -587,11 +613,8 @@ def setup(args, ask):
         address = f"{client.label} | {label.strip()}"
         entry = None if explicit else client.registered(project)
         addresses[name] = entry and address_of(entry) or address
-        # Codex and Antigravity read the same skills folder.
-        user = args.undo and next((other for key, other in CLIENTS.items() if key not in found
-                                   and other.skill() == client.skill() and in_use(other, project)), None)
-        steps.append((client.label, "skip", f"skill link {client.skill()} is still used by {user.label}, left alone", None)
-                     if user else (client.label, *plan_skill(client, args.undo, scope)))
+        if not args.undo:
+            steps.append((client.label, *plan_skill(client, False, scope)))
         steps.append((client.label, *plan_server(client, project, address, explicit, args.undo, scope)))
         if not args.undo and (name in models or name in efforts):
             wanted = models.get(name), efforts.get(name)
@@ -603,6 +626,11 @@ def setup(args, ask):
                 text += f". {addresses[name]} has its own setting, which takes priority"
             steps.append((client.label, "ok" if same else "change", text, lambda c=client, w=wanted:
                           model_settings.save(path, model_settings.choose(path, c.label, *w))))
+    if args.undo:
+        # Remove the links last, because clients that keep an entry may share a folder.
+        leaving = [name for name, step in zip(found, steps) if step[1] == "change"]
+        for name in found:
+            steps.append((CLIENTS[name].label, *plan_unlink(CLIENTS[name], project, scope, leaving)))
     if not args.undo:
         steps.append(("Inbox", "ok" if kept else "change", f"{scope} scope, shared by {scopes.MODES[scope]}",
                       lambda: scopes.save(scope)))
@@ -627,8 +655,7 @@ def setup(args, ask):
         print("Preview only. Repeat with --apply to make these changes.")
         return
     for client, _, text, action in changes:
-        action()
-        print(f"{client}: done, {text}")
+        print(f"{client}: {action() or f'done, {text}'}")
     if args.undo:
         for name in found:
             for other in CLIENTS[name].others(project):

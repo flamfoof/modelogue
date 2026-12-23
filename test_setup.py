@@ -185,7 +185,9 @@ class SetupTest(unittest.TestCase):
             program.rename(self.root / "away")
             other = "codex" if name == "agy" else "antigravity"
             if name == "codex":  # Its commands are gone, so only its settings file can tell.
-                (self.root / "codex/config.toml").write_text('[mcp_servers.modelogue]\ncommand = "x"\n')
+                (self.root / "codex/config.toml").write_text(
+                    '[mcp_servers.modelogue]\ncommand = "python"\n'
+                    f"args = ['{guided_setup.SERVER}', '--me', 'Codex | x']\n")
             self.assertIn("still used by", self.run_setup("--client", other, "--undo", "--apply"))
             self.assertTrue((self.skills()[1] / "SKILL.md").is_file())
             (self.root / "away").rename(program)
@@ -197,6 +199,34 @@ class SetupTest(unittest.TestCase):
         (self.project / ".agents").mkdir()
         path.rename(self.project / ".agents/mcp_config.json")
         self.assertIn("still used by Antigravity", self.run_setup("--client", "codex", "--undo", "--apply"))
+        self.assertTrue((self.skills()[1] / "SKILL.md").is_file())
+
+    def test_a_shared_skill_stays_when_an_entry_cannot_be_removed(self):
+        path = self.antigravity()
+        own = self.project / ".agents/mcp_config.json"
+        own.parent.mkdir()
+        self.run_setup("--apply")
+        entry = path.read_text()
+
+        def move(question):
+            path.write_text("{}")
+            own.write_text(entry)
+            return "y"
+        output = self.run_setup("--client", "codex", "--undo", ask=move)
+        self.assertIn("still used by Antigravity", output)
+        self.assertTrue((self.skills()[1] / "SKILL.md").is_file())
+        output = self.run_setup("--undo", "--apply")  # Setup leaves the project's own file alone.
+        self.assertIn("still used by Antigravity", output)
+        self.assertTrue((self.skills()[1] / "SKILL.md").is_file())
+        own.unlink()
+        self.run_setup("--undo", "--apply")
+        self.assertFalse(os.path.lexists(self.skills()[1]))
+
+    def test_a_shared_skill_stays_when_removing_an_entry_fails(self):
+        self.antigravity()
+        self.run_setup("--apply")
+        with patch.object(guided_setup.Antigravity, "remove", side_effect=OSError("refused")):
+            self.run_setup("--undo", "--apply", code=1)
         self.assertTrue((self.skills()[1] / "SKILL.md").is_file())
 
     def test_an_entry_that_changes_during_the_question_is_kept(self):
