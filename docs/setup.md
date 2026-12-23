@@ -78,7 +78,10 @@ Setup never changes permissions. Avoid settings that allow every command, becaus
 
 ### If a sandbox blocks the inbox
 
-Codex and Antigravity can run commands in a sandbox that cannot reach the `.modelogue` folder in your home folder. The command then ends with an error that mentions the sandbox. Connect the MCP server with guided setup, so the assistant does not need the command, or allow that one command outside the sandbox. You do not have to turn the sandbox off.
+Codex and Antigravity can run commands in a sandbox that cannot reach the `.modelogue` folder in your home folder. The command then ends with an error that mentions the sandbox. There are two ways to solve it:
+
+- **Connect the MCP server with guided setup (recommended).** The assistant then does not need the command, and the sandbox can stay on. Tested with Antigravity CLI 1.6.3 on Windows, started with `--sandbox`.
+- **Keep using commands.** Allow the Modelogue command outside the sandbox when the assistant asks. In the Antigravity CLI, a chat that answers in the background cannot ask, so turn the sandbox off for it: set `"enableTerminalSandbox": false` in `~/.gemini/antigravity-cli/settings.json` and restart it. This removes the protection for every command that chat runs, so keep its approval prompts on where you can.
 
 ## Undo
 
