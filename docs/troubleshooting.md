@@ -19,7 +19,7 @@ Sending does not start or interrupt an assistant. Ask it to check its inbox, or 
 
 Modelogue does not know Antigravity's chat titles. A chat appears in `sessions` after it uses Modelogue once with its own address, so tell it which one to use. For example, "Check your Modelogue inbox as Antigravity | review." Run it in the same project as the other assistant, or it may reach a different inbox.
 
-The desktop app and the command line keep separate conversations. `agy conversations list` shows only those of the command line, and only those can be [started by mail](messaging.md#wake-an-antigravity-chat).
+The desktop app and the command line keep separate conversations. `agy conversations list` shows only those of the command line. Mail cannot start either kind, so ask the chat to check its inbox.
 
 ## I sent something private by mistake
 

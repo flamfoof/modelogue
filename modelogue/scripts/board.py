@@ -7,6 +7,7 @@ import subprocess
 import sys
 from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
+from urllib.parse import quote
 
 import alerts
 from delivery import notify, wait_for_mail, wake_lock
@@ -106,11 +107,24 @@ def history(db, args, inboxes):
 
 def sessions(folder):
     """List known sessions without creating an inbox or registering the caller."""
-    path = Path(folder) / "board.sqlite3"
-    if not path.exists():
+    path = Path(folder).absolute() / "board.sqlite3"
+    try:
+        path.stat()  # Unlike exists(), this reports a board that cannot be read.
+    except FileNotFoundError:
         return []
-    with closing(sqlite3.connect(path)) as db:
+    # Read-only, so a board that moves away now is not replaced by an empty one.
+    # as_uri() would turn a network share into a host name, which SQLite refuses.
+    location = path.as_posix()
+    uri = "file://" + ("" if location.startswith("/") else "/") + quote(location) + "?mode=ro"
+    try:
+        db = sqlite3.connect(uri, uri=True)
+    except sqlite3.OperationalError:
+        if path.exists():
+            raise
+        return []
+    with closing(db):
         db.row_factory = sqlite3.Row
+        db.execute("BEGIN")  # Both reads below must see the same state.
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "sessions" not in tables:
             return []

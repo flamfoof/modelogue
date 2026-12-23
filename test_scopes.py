@@ -17,6 +17,7 @@ from urllib.request import urlopen
 SCRIPTS = Path(__file__).resolve().parent / "modelogue/scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+import board
 import dashboard
 import mcp_server
 import scopes
@@ -102,6 +103,59 @@ class ScopeTest(unittest.TestCase):
             db.execute("INSERT INTO sessions VALUES (?, '2026-01-01 00:00:00', 0)", (B,))
             db.commit()
         self.assertEqual([row["address"] for row in self.cli(self.root, A, "sessions")], [B])
+
+    def test_listing_sessions_never_recreates_a_board_that_just_moved(self):
+        folder = self.root / "moved"
+        folder.mkdir()
+        path = folder / "board.sqlite3"
+        path.touch()
+        connect = sqlite3.connect
+
+        def move_first(*args, **options):
+            path.unlink(missing_ok=True)
+            return connect(*args, **options)
+
+        with patch.object(board.sqlite3, "connect", move_first):
+            self.assertEqual(board.sessions(folder), [])
+        self.assertFalse(path.exists())
+
+    def test_listing_sessions_reports_a_damaged_board(self):
+        path = self.root / "board.sqlite3"
+        path.write_bytes(b"not a database" * 100)
+        with self.assertRaises(sqlite3.DatabaseError):
+            board.sessions(self.root)
+        self.assertEqual(path.read_bytes(), b"not a database" * 100)
+
+    def test_listing_sessions_reads_one_state_of_the_board(self):
+        folder = self.root / "100% #1"  # These characters have a meaning in a SQLite address.
+        folder.mkdir()
+        path = folder / "board.sqlite3"
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE sessions (address TEXT, last_seen_utc TEXT, offline INTEGER)")
+            db.execute("INSERT INTO sessions VALUES (?, '2026-01-01 00:00:00', 0)", (A,))
+            db.commit()
+        connect = sqlite3.connect
+        attempts = []
+
+        class Interrupted(sqlite3.Connection):
+            def execute(self, query, *args):
+                if "FROM sessions" in query:
+                    # Another program archives A and adds B between the two reads.
+                    with closing(connect(path, timeout=0)) as other:
+                        try:
+                            other.executescript(f"""BEGIN;
+                                CREATE TABLE mailbox_state (address TEXT);
+                                INSERT INTO mailbox_state VALUES ('{A}');
+                                INSERT INTO sessions VALUES ('{B}', '2026-01-01 00:00:00', 0);
+                                COMMIT;""")
+                            attempts.append("saved")
+                        except sqlite3.OperationalError:
+                            attempts.append("had to wait")
+                return super().execute(query, *args)
+
+        with patch.object(board.sqlite3, "connect", lambda *args, **options: connect(*args, factory=Interrupted, **options)):
+            self.assertEqual([row["address"] for row in board.sessions(folder)], [A])
+        self.assertEqual(len(attempts), 1)
 
     def test_directory_scope_uses_the_exact_folder(self):
         one = self.repo("one")

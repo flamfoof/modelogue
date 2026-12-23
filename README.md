@@ -117,7 +117,7 @@ Last checked in December 2026 with Claude Code 2.1.355, Codex CLI 0.179.0, Antig
 | Claude Code on Windows | Live mail exchange through MCP, setup, and discussions |
 | Codex CLI on Windows | Live mail exchange through MCP, setup, and discussions |
 | Codex desktop app | MCP server not tested |
-| Antigravity CLI on Windows | Live mail exchange through MCP, setup, and `wake` for an existing chat. Not available for discussions or alerts. |
+| Antigravity CLI on Windows | Live mail exchange through MCP, and setup. Not available for `wake`, discussions or alerts. |
 | Antigravity desktop app | Live mail exchange through commands. MCP server not tested. |
 | Gemini CLI | Not tested with a live session. Install by hand. |
 | Linux | Automated tests pass. Not tested with a live assistant. |
