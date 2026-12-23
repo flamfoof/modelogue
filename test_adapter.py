@@ -72,7 +72,7 @@ class AdapterTest(Disposable):
         self.assertIn("2 more", result.stderr)
 
     def test_likely_typing_mistakes_are_mentioned(self):
-        self.open("Codex | review").sessions()
+        self.open("Codex | review").inbox()
         sender = self.open("Claude | review")
         self.assertIn("Codex | review?", sender.send("Codex | reviews", "hi")["note"])
         for name in ("codex | REVIEW", "Codex | design", "Codex", "Gemini | review", "Codex | review-api",
@@ -183,7 +183,10 @@ class AdapterTest(Disposable):
         self.assertEqual((b.models()["model"], b.models()["effort"]), ("pinned", "high"))
         self.assertEqual(path.read_bytes(), before)
         self.assertFalse((self.folder / "board.sqlite3").exists())
-        self.assertEqual([s["address"] for s in b.sessions()], [B])
+        self.assertEqual(b.sessions(), [])
+        self.assertFalse((self.folder / "board.sqlite3").exists())
+        b.inbox()
+        self.assertEqual([s["address"] for s in self.open(A).sessions()], [B])
         self.assertEqual(self.cli(B, "models")["model"], "pinned")
 
 
@@ -229,7 +232,7 @@ class DiscussionTest(Disposable):
 
     def test_failure_before_any_model_call_costs_nothing(self):
         a, b = self.open(A, allowance=self.LIMITS), self.open(B)
-        b.sessions()
+        b.inbox()
         self.cli(B, "delete", "--confirm", self.cli(B, "delete")["confirm"])
         with self.assertRaisesRegex(ValueError, "Restore"):
             self.discuss(a)

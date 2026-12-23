@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory() as home:
 
     pending = [call(sender, "send", reviewer, body)["queued"] for body in ("Ack me", "Reply to me")]
     for command in (
-        ["inbox"], ["sessions"], ["history"], ["send", sender, "Hello"],
+        ["inbox"], ["history"], ["send", sender, "Hello"],
         ["ack", str(pending[0])], ["reply", str(pending[1]), "Hi"],
     ):
         call(reviewer, "leave")
@@ -142,6 +142,8 @@ with tempfile.TemporaryDirectory() as home:
         call(reviewer, *command)
         assert status(reviewer) == "recent", command
     call(reviewer, "leave")
+    call(reviewer, "sessions")
+    assert status(reviewer) == "offline"
     call(reviewer, "ack", "999999", ok=False)
     assert status(reviewer) == "offline"
 

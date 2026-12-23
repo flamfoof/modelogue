@@ -79,7 +79,7 @@ class ConversationTest(unittest.TestCase):
     def test_renamed_participants_are_found_before_the_first_call(self):
         names = {PEER: "Claude | later", "Codex | copy": "Codex | moved"}
         for old, new in names.items():
-            board.run(self.db, SimpleNamespace(me=old, action="sessions", new=False))
+            board.run(self.db, SimpleNamespace(me=old, action="leave", new=False))
             board.run(self.db, SimpleNamespace(me=old, action="rename", new_name=new, new=False))
         report, calls, _ = self.converse("one", "AGREE", "AGREE", cc=["Codex | copy"])
         self.assertEqual((report["stop"], [call[0] for call in calls]), ("agreed", [*names.values(), ME]))
@@ -88,7 +88,7 @@ class ConversationTest(unittest.TestCase):
 
     def test_a_rename_during_a_discussion_stops_it_before_the_next_call(self):
         third = "Codex | third"
-        board.run(self.db, SimpleNamespace(me=third, action="sessions", new=False))
+        board.run(self.db, SimpleNamespace(me=third, action="leave", new=False))
 
         def renamed_meanwhile():
             with self.db:

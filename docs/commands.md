@@ -71,7 +71,7 @@ List sent and received mail, including handled mail.
 
 ### sessions
 
-List addresses that have been used, with their last activity.
+List addresses that have been used, with their last activity. Changes nothing, and does not add your address.
 
 ### leave
 

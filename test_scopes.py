@@ -3,11 +3,13 @@
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 from urllib.request import urlopen
@@ -76,6 +78,30 @@ class ScopeTest(unittest.TestCase):
         self.cli(two, B, "ack", sent, code=2)
         self.cli(two, B, "reply", sent, "stolen", code=2)
         self.assertEqual(self.bodies(one), ["secret"])
+
+    def test_listing_sessions_changes_nothing(self):
+        one = self.repo("one")
+        self.cli(one, A, "scope", "project")
+        before = sorted(self.root.rglob("*"))
+        self.assertEqual(self.cli(one, A, "sessions"), [])
+        self.assertIn("No session has used", self.errors)
+        self.assertEqual(sorted(self.root.rglob("*")), before)
+        self.cli(one, A, "inbox")
+        board = self.place(one) / "board.sqlite3"
+        content = board.read_bytes()
+        self.assertEqual([row["address"] for row in self.cli(one, B, "sessions")], [A])
+        self.assertEqual(self.errors, "")
+        self.assertEqual(board.read_bytes(), content)
+
+    def test_listing_sessions_reads_a_board_from_before_archiving(self):
+        folder = self.home / ".modelogue"
+        folder.mkdir()
+        with closing(sqlite3.connect(folder / "board.sqlite3")) as db:
+            self.assertEqual(self.cli(self.root, A, "sessions"), [])
+            db.execute("CREATE TABLE sessions (address TEXT, last_seen_utc TEXT, offline INTEGER)")
+            db.execute("INSERT INTO sessions VALUES (?, '2026-01-01 00:00:00', 0)", (B,))
+            db.commit()
+        self.assertEqual([row["address"] for row in self.cli(self.root, A, "sessions")], [B])
 
     def test_directory_scope_uses_the_exact_folder(self):
         one = self.repo("one")

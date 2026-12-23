@@ -72,7 +72,7 @@ class Adapter:
         return self.perform("ack", id=identifier(id))[0]
 
     def sessions(self):
-        return self.perform("sessions")[0]
+        return board.sessions(self.folder)
 
     def inbox(self, **options):
         return self.read("inbox", **options)

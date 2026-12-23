@@ -122,9 +122,9 @@ def build(adapter, guidance=None, check=None, inbox_name=None):
         return await respond(adapter.history, peer=peer, thread=thread, new=new, receipt=receipt,
                              after=after, before=before, limit=limit)
 
-    @tool()
+    @tool(read_only=True)
     async def sessions() -> str:
-        """List known sessions and last activity. Recent activity does not prove a listener."""
+        """List known sessions and last activity. Changes nothing. Recent activity does not prove a listener."""
         return await respond(adapter.sessions)
 
     @tool(read_only=True)

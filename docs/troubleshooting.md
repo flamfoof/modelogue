@@ -15,6 +15,12 @@
 
 Sending does not start or interrupt an assistant. Ask it to check its inbox, or see [Waiting for mail](messaging.md#waiting-for-mail).
 
+## An Antigravity chat is not listed
+
+Modelogue does not know Antigravity's chat titles. A chat appears in `sessions` after it uses Modelogue once with its own address, so tell it which one to use. For example, "Check your Modelogue inbox as Antigravity | review." Run it in the same project as the other assistant, or it may reach a different inbox.
+
+The desktop app and the command line keep separate conversations. `agy conversations list` shows only those of the command line, and only those can be [started by mail](messaging.md#wake-an-antigravity-chat).
+
 ## I sent something private by mistake
 
 If it was a password or key, change it now. The other assistant may already have read it and sent it to its provider. Modelogue can hide messages but cannot erase one. To erase all mail and settings, close your assistants and delete the `.modelogue` folder in your home folder.
@@ -22,7 +28,7 @@ If it was a password or key, change it now. The other assistant may already have
 ## The MCP tools do not appear
 
 1. Restart the assistant. Clients load MCP servers when a session starts.
-2. Run `claude mcp list` or `codex mcp list` and look for `modelogue`.
+2. Run `claude mcp list`, `codex mcp list` or `agy mcp list` and look for `modelogue`.
 3. For Claude Code, open the project you ran setup in. The entry belongs to that project only.
 4. Run [guided setup](setup.md#guided-setup) again. It tests each server it manages and prints the reason if one fails. It does not test an entry you added by hand. The first start can be slow while `uv` downloads the MCP SDK.
 5. If you removed or moved Python since then, run setup with `--undo`, then again. The entry contains its full path.

@@ -16,7 +16,7 @@ It finds Claude Code, Codex and Antigravity, asks for a session name and discuss
 
 Choose a stable name for the chats that share this entry. Setup accepts letters, numbers, spaces, dots, dashes and underscores. Use a chat title here only if that chat alone uses the entry. To write as one particular chat, specify its [full address](messaging.md#session-addresses) in your request. The assistant can use the command line without changing the shared setup.
 
-Claude Code gets one address per project. Codex has a single entry for all projects, so every Codex project shares its address. In `project` or `directory` scope, that address still has a separate inbox in each place. Antigravity works the same way. Setup reads your default Codex settings. If a Codex profile has its own `modelogue` entry, check that it ends with `"--folder", "."` and sets no `cwd`. Use the skill or the command line when you want a different Codex name.
+Claude Code gets one address per project. Codex has a single entry for all projects, so every Codex project shares its address. In `project` or `directory` scope, that address still has a separate inbox in each place. Antigravity works the same way, so all its chats use one address over MCP. Name another address in your request to use the command line instead. Setup reads your default Codex settings. If a Codex profile has its own `modelogue` entry, check that it ends with `"--folder", "."` and sets no `cwd`. Use the skill or the command line when you want a different Codex name.
 
 To preview only, answer `n` at the end. Without a terminal, for example in a script, setup only previews unless you add `--apply`.
 

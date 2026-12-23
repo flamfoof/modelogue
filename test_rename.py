@@ -78,7 +78,7 @@ class RenameTest(unittest.TestCase):
         self.assertEqual(sorted(both["to"]), sorted([PEER, NEW]))
 
     def test_the_old_name_is_refused_instead_of_looking_empty(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         self.cli(OLD, "rename", NEW)
         for command in (["inbox"], ["send", PEER, "x"], ["ack", 1], ["alerts", "on"], ["inbox", "--wait", 1]):
             self.assertIn(f"now {NEW}", self.cli(OLD, *command, code=2))
@@ -100,13 +100,13 @@ class RenameTest(unittest.TestCase):
         self.assertEqual(server.send(PEER, "again")["from"], OLD)
 
     def test_a_new_mcp_server_introduces_itself_with_the_current_name(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         self.cli(OLD, "rename", NEW)
         self.assertIn(f"You are {NEW}", mcp_server.instructions(Adapter(OLD, folder=self.board).me, None, None))
 
     def test_model_settings_follow(self):
         self.cli(OLD, "models", "--profile", "performance")
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         self.cli(OLD, "rename", NEW)
         self.assertEqual(self.cli(NEW, "models")["effort"], "high")
         # The latest choice comes along when the rename is undone.
@@ -117,17 +117,17 @@ class RenameTest(unittest.TestCase):
     def test_model_settings_already_made_for_the_new_name_win(self):
         self.cli(OLD, "models", "--profile", "performance")
         self.cli(NEW, "models", "--profile", "economy")
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         self.cli(OLD, "rename", NEW)
         self.assertEqual(self.cli(NEW, "models")["effort"], "low")
 
     def test_model_settings_of_the_old_name_are_refused(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         self.cli(OLD, "rename", NEW)
         self.assertIn("is now", self.cli(OLD, "models", "--profile", "performance", code=2))
 
     def test_unreadable_model_settings_do_not_hide_a_finished_rename(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         (self.board / "models.json").write_text("{")
         result = self.cli(OLD, "rename", NEW)
         self.assertEqual(result["address"], NEW)
@@ -143,7 +143,7 @@ class RenameTest(unittest.TestCase):
         self.assertIn("waiting", self.bodies(NEW, "inbox", "--new"))
 
     def test_a_rename_during_a_call_is_followed(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         server, names = Adapter(OLD, folder=self.board), []
         current = mailboxes.current
 
@@ -174,7 +174,7 @@ class RenameTest(unittest.TestCase):
         self.assertEqual(self.bodies(NEW), ["before", "between", "after"])
 
     def test_two_renames_in_a_row(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         self.cli(OLD, "rename", NEW)
         self.cli(NEW, "rename", "Claude | newest")
         self.assertEqual(self.cli(PEER, "send", OLD, "x")["to"], "Claude | newest")
@@ -201,21 +201,21 @@ class RenameTest(unittest.TestCase):
         self.assertEqual(self.bodies(NEW), ["mine"])
 
     def test_a_forwarded_name_cannot_be_taken_by_another_session(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         self.cli(OLD, "rename", NEW)
-        self.cli("Claude | other", "sessions")
+        self.cli("Claude | other", "inbox")
         self.cli("Claude | other", "rename", OLD, code=2)
 
     def test_a_middle_name_cannot_be_taken_in_another_letter_case(self):
         self.cli(PEER, "send", OLD, "x")
         self.cli(OLD, "rename", NEW)
         self.cli(NEW, "rename", "Claude | newest")
-        self.cli("Claude | other", "sessions")
+        self.cli("Claude | other", "inbox")
         self.cli("Claude | other", "rename", NEW.replace("new", "NEW"), code=2)
         self.assertEqual(self.cli(PEER, "send", OLD, "y")["to"], "Claude | newest")
 
     def test_a_rename_waits_for_a_send_that_was_already_checked(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         check, others = mailboxes.check_renamed, []
 
         def pause(db, me):
@@ -231,14 +231,14 @@ class RenameTest(unittest.TestCase):
         self.assertEqual(self.cli(PEER, "reply", 1, "answer")["to"], NEW)
 
     def test_the_old_name_cannot_be_restored(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         self.cli(OLD, "rename", NEW)
         for command in ("restore", "archive", "delete"):
             self.assertIn("is now", self.cli(OLD, command, code=2))
         self.assertNotIn(OLD, [row["address"] for row in self.cli(NEW, "sessions")])
 
     def test_a_group_of_ones_own_names_is_refused(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         self.cli(OLD, "rename", NEW)
         self.cli(NEW, "rename", "Claude | newest")
         self.cli("Claude | newest", "send", OLD, "to myself", "--cc", NEW, code=2)
@@ -251,7 +251,7 @@ class RenameTest(unittest.TestCase):
         self.assertEqual(self.bodies(NEW), [])
 
     def test_alerts_do_not_move(self):
-        self.cli(OLD, "sessions")
+        self.cli(OLD, "inbox")
         with patch.dict(os.environ, CLAUDE_CODE_MESSAGING_SOCKET="s", CLAUDE_CODE_MESSAGING_TOKEN="t"):
             alerts.turn_on(self.board, OLD)
         self.assertIn("alerts", self.cli(OLD, "rename", NEW)["note"])

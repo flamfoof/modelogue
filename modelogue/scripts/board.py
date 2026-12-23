@@ -104,6 +104,25 @@ def history(db, args, inboxes):
     return [dict(row) for row in rows]
 
 
+def sessions(folder):
+    """List known sessions without creating an inbox or registering the caller."""
+    path = Path(folder) / "board.sqlite3"
+    if not path.exists():
+        return []
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "sessions" not in tables:
+            return []
+        hidden = "WHERE address NOT IN (SELECT address FROM mailbox_state)" if "mailbox_state" in tables else ""
+        return [dict(row) for row in db.execute(f"""
+            SELECT address, last_seen_utc, CASE
+                WHEN offline THEN 'offline'
+                WHEN last_seen_utc >= datetime('now', '-5 minutes') THEN 'recent'
+                ELSE 'idle' END AS status
+            FROM sessions {hidden} ORDER BY last_seen_utc DESC, address""")]
+
+
 def run(db, args):
     db.row_factory = sqlite3.Row
     db.execute("""CREATE TABLE IF NOT EXISTS messages (
@@ -129,21 +148,13 @@ def run(db, args):
         ON CONFLICT(address) DO UPDATE SET
         last_seen_utc = excluded.last_seen_utc, offline = excluded.offline""",
         (args.me, args.action == "leave"))
-    if args.action not in ("history", "sessions"):
+    if args.action != "history":
         # That write locked the board, so no rename can happen between this check and the rest.
         mailboxes.check_renamed(db, args.me)
     if args.action == "rename":
         return mailboxes.rename(db, args.me, args.new_name)
     if args.action == "leave":
         return {"address": args.me, "status": "offline"}
-    if args.action == "sessions":
-        return [dict(row) for row in db.execute("""
-            SELECT address, last_seen_utc, CASE
-                WHEN offline THEN 'offline'
-                WHEN last_seen_utc >= datetime('now', '-5 minutes') THEN 'recent'
-                ELSE 'idle' END AS status
-            FROM sessions WHERE address NOT IN (SELECT address FROM mailbox_state)
-            ORDER BY last_seen_utc DESC, address""")]
     inboxes = (args.me, args.me.split(" | ")[0])
     args.track_peer = args.new and args.action == "history" and "|" in (args.peer or "")
     if args.new and not args.track_peer:
@@ -426,6 +437,12 @@ def main():
             args.profiles = model_settings.load(path)
         place = scopes.resolve(args.use_scope, args.folder)
         folder = place.folder
+        if args.action == "sessions":
+            known = sessions(folder)
+            print(json.dumps(known))
+            if not known:
+                print(f"No session has used the inbox for {place.name} yet.", file=sys.stderr)
+            return
         if args.action == "converse":
             from conversation import converse
             encoding = load_tokenizer()
