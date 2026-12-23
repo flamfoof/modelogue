@@ -168,7 +168,7 @@ Show or change the model settings for discussions.
 |---|---|
 | `--apply` | Make the changes without asking |
 | `--undo` | Remove what setup added |
-| `--client claude` | Only this client, `claude` or `codex`. Repeatable. |
+| `--client claude` | Only this client, `claude`, `codex` or `antigravity`. Repeatable. |
 | `--scope NAME` | Which sessions share an inbox: `global`, `project` or `directory` |
 | `--session NAME` | Session name. The default is the project folder name. |
 | `--project FOLDER` | Project to set up. The default is the current folder. |

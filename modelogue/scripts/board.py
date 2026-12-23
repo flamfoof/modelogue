@@ -495,7 +495,11 @@ def main():
                       file=sys.stderr)
             save_progress(db, args, result)
     except (ValueError, OSError, sqlite3.Error) as error:
-        parser.error(str(error))
+        text = str(error)
+        if isinstance(error, PermissionError) or "unable to open database" in text or "readonly database" in text:
+            text += (f". If you run in a sandbox, it may block {scopes.home()}. Ask your user to allow this command "
+                     "outside the sandbox, or to connect Modelogue as an MCP server with guided_setup.py")
+        parser.error(text)
 
 
 if __name__ == "__main__":

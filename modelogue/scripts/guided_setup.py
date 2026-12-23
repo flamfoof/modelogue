@@ -63,6 +63,7 @@ def run(client, *args, project, check=True):
 
 class Claude:
     label = "Claude"
+    program = "claude"
     scope = "this project only"
 
     @staticmethod
@@ -120,6 +121,7 @@ class Claude:
 
 class Codex:
     label = "Codex"
+    program = "codex"
     scope = "every Codex project"
 
     @staticmethod
@@ -199,7 +201,45 @@ class Codex:
         run("codex", "mcp", "remove", "modelogue", project=project)
 
 
-CLIENTS = {"claude": Claude, "codex": Codex}
+class Antigravity:
+    label = "Antigravity"
+    program = "agy"
+    scope = "every Antigravity project"
+
+    @staticmethod
+    def skill():
+        return Codex.skill()
+
+    @staticmethod
+    def read(path):
+        # A new installation has an empty file.
+        empty = path.exists() and not path.read_text(encoding="utf-8-sig").strip()
+        return (({} if empty else Claude.read(path)).get("mcpServers") or {}).get("modelogue")
+
+    @staticmethod
+    def registered(project):
+        return Antigravity.read(Path.home() / ".gemini/config/mcp_config.json")
+
+    @staticmethod
+    def elsewhere(project):
+        entry = Antigravity.read(project / ".agents/mcp_config.json")
+        return (entry, ".agents/mcp_config.json") if entry else None
+
+    @staticmethod
+    def others(project):
+        return {}
+
+    @staticmethod
+    def add(project, command):
+        run("agy", "mcp", "add", "modelogue", "--", *command, project=project)
+
+    @staticmethod
+    def remove(project):
+        run("agy", "mcp", "remove", "modelogue", project=project)
+
+
+CLIENTS = {"claude": Claude, "codex": Codex, "antigravity": Antigravity}
+DISCUSSIONS = ("claude", "codex")
 
 
 def address_of(entry):
@@ -321,18 +361,18 @@ def plan_server(client, project, address, explicit, undo, scope):
     if entry is None:
         wider = client.elsewhere(project)
         if undo:
-            if wider and client is Codex:
+            if wider and client is not Claude:
                 return "skip", f"MCP entry in {wider[1]}, left alone. Remove it by hand", None
             return "ok", "MCP server not registered", None
         text = f"MCP server as {address} for {client.scope}"
         if wider:
             current = address_of(wider[0]) or "another server"
-            if not explicit or client is Codex:
+            if not explicit or client is not Claude:
                 return "skip", (f"MCP entry in {wider[1]} already runs {current}, left alone" + (
                     f". It does not follow the open folder, so it cannot be used in {scope} scope" if address_of(wider[0]) and blocked(wider[0], scope, project if client is Claude else None) else "")), None
             text += f". This overrides {current} in {wider[1]}"
         command = server_command(address)
-        check_arguments(find(client.label.lower()), command)
+        check_arguments(find(client.program), command)
         return "change", text, lambda: confirm(lambda: client.add(project, command), address)
     current = address_of(entry)
     if current is None and moved(entry):
@@ -360,7 +400,7 @@ def plan_server(client, project, address, explicit, undo, scope):
         return "skip", (f"MCP entry for {current} has custom settings, left alone. Edit its --me yourself, "
                         "or run --undo first to replace it"), None
     command = server_command(address)
-    check_arguments(find(client.label.lower()), command)
+    check_arguments(find(client.program), command)
 
     def replace():
         client.remove(project)
@@ -455,8 +495,8 @@ def pairs(values, option):
     choices = {}
     for value in values:
         name, separator, choice = value.partition("=")
-        if name.lower() not in CLIENTS or not separator or not choice:
-            raise ValueError(f"Use {option} CLIENT=VALUE with {' or '.join(CLIENTS)}")
+        if name.lower() not in DISCUSSIONS or not separator or not choice:
+            raise ValueError(f"Use {option} CLIENT=VALUE with {' or '.join(DISCUSSIONS)}")
         choices[name.lower()] = choice
     return choices
 
@@ -471,17 +511,18 @@ def setup(args, ask):
         project = found[1].parent if found[1].name == ".git" else found[0]
     models, efforts = pairs(args.model, "--model"), pairs(args.effort, "--effort")
     if args.profile:
-        efforts = dict.fromkeys(args.client or CLIENTS, model_settings.PROFILES[args.profile]) | efforts
+        chosen = [name for name in args.client or DISCUSSIONS if name in DISCUSSIONS]
+        efforts = dict.fromkeys(chosen, model_settings.PROFILES[args.profile]) | efforts
     names = list(dict.fromkeys(args.client or CLIENTS))
-    found = [name for name in names if find(name)]
+    found = [name for name in names if find(CLIENTS[name].program)]
     for name in names:
-        if name not in found:
+        if name not in found and (args.client or name in DISCUSSIONS):
             print(f"{CLIENTS[name].label}: not found on PATH")
     others = [name for name in OTHERS if find(name)]
     if others:
         print(f"Also on PATH, not supported by setup yet: {', '.join(others)}")
     if not found:
-        raise ValueError("Install Claude Code or Codex first.")
+        raise ValueError("Install Claude Code, Codex or Antigravity first.")
     path = Path.home() / ".modelogue/models.json"
     label = args.session
     default = re.sub(r"[^\w .-]+", "-", project.name).strip(" .-") or "main"
@@ -508,7 +549,7 @@ def setup(args, ask):
     if prompting:
         print("Optional settings for discussions, where Claude and Codex settle one question by themselves. "
               "Press Enter to keep each one.")
-        for name in found:
+        for name in filter(DISCUSSIONS.__contains__, found):
             client = CLIENTS[name].label
             print(f"{client}: " + "\n  ".join(describe_models(name, path, True, f"{client} | {label}")))
             for choices, kind, hint in ((models, "model", "an ID, or default to follow the client"),
@@ -525,7 +566,12 @@ def setup(args, ask):
         address = f"{client.label} | {label.strip()}"
         entry = None if explicit else client.registered(project)
         addresses[name] = entry and address_of(entry) or address
-        steps.append((client.label, *plan_skill(client, args.undo, scope)))
+        # Codex and Antigravity read the same skills folder.
+        user = args.undo and next((other for key, other in CLIENTS.items() if key not in found
+                                   and other.skill() == client.skill() and find(other.program)
+                                   and address_of(other.registered(project) or {})), None)
+        steps.append((client.label, "skip", f"skill link {client.skill()} is still used by {user.label}, left alone", None)
+                     if user else (client.label, *plan_skill(client, args.undo, scope)))
         steps.append((client.label, *plan_server(client, project, address, explicit, args.undo, scope)))
         if not args.undo and (name in models or name in efforts):
             wanted = models.get(name), efforts.get(name)
@@ -545,7 +591,7 @@ def setup(args, ask):
     for client, state, text, _ in steps:
         print(f"{client}: [{verbs[state]}] {text}")
     if not args.undo and not prompting:
-        for name in found:
+        for name in filter(DISCUSSIONS.__contains__, found):
             print(f"{CLIENTS[name].label}: discussions use " + "\n  ".join(describe_models(name, path, args.models, addresses[name])))
     neighbors = {} if args.undo or "claude" not in found else Claude.others(project)
     if scope == "global":
@@ -589,7 +635,10 @@ def setup(args, ask):
             print(f"Claude: {name} has an entry that does not follow the open folder. Run setup there too.")
     if changes:
         print("Restart open client sessions to load the changes.")
-        if len(ready) == 2:
+        if "antigravity" in ready:
+            print("Antigravity: it asks before each Modelogue call. To allow them all, type /permissions in its command "
+                  "line and add mcp(modelogue/*) yourself. Setup never changes permissions.")
+        if "claude" in ready and "codex" in ready:
             print(f"Then try this in Claude Code: /modelogue Ask {ready['codex']} to review the last commit.")
 
 

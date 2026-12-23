@@ -12,11 +12,11 @@ Run it from the project you work on.
 python /path/to/modelogue/modelogue/scripts/guided_setup.py
 ```
 
-It finds Claude Code and Codex, asks for a session name and discussion settings, and lists every change. Nothing is written until you type `y`. Then each server that setup manages answers one message on a throwaway board to prove it works. No model runs.
+It finds Claude Code, Codex and Antigravity, asks for a session name and discussion settings, and lists every change. Nothing is written until you type `y`. Then each server that setup manages answers one message on a throwaway board to prove it works. No model runs.
 
 Choose a stable name for the chats that share this entry. Setup accepts letters, numbers, spaces, dots, dashes and underscores. Use a chat title here only if that chat alone uses the entry. To write as one particular chat, specify its [full address](messaging.md#session-addresses) in your request. The assistant can use the command line without changing the shared setup.
 
-Claude Code gets one address per project. Codex has a single entry for all projects, so every Codex project shares its address. In `project` or `directory` scope, that address still has a separate inbox in each place. Setup reads your default Codex settings. If a Codex profile has its own `modelogue` entry, check that it ends with `"--folder", "."` and sets no `cwd`. Use the skill or the command line when you want a different Codex name.
+Claude Code gets one address per project. Codex has a single entry for all projects, so every Codex project shares its address. In `project` or `directory` scope, that address still has a separate inbox in each place. Antigravity works the same way. Setup reads your default Codex settings. If a Codex profile has its own `modelogue` entry, check that it ends with `"--folder", "."` and sets no `cwd`. Use the skill or the command line when you want a different Codex name.
 
 To preview only, answer `n` at the end. Without a terminal, for example in a script, setup only previews unless you add `--apply`.
 
@@ -25,7 +25,7 @@ To preview only, answer `n` at the end. Without a terminal, for example in a scr
 | Apply without questions | `--apply` |
 | Choose the session name | `--session review` |
 | Keep projects apart | `--scope project` |
-| Set up one client | `--client codex` |
+| Set up one client | `--client antigravity` |
 | Choose an effort level for discussions | `--profile economy` |
 | See the models each client lists | `--models` |
 
@@ -37,7 +37,7 @@ Running setup again is safe. It leaves these alone and tells you:
 - an entry you customized, when you ask for a new session name. This includes Codex tool approvals you saved. Edit the name after `--me` in that entry yourself.
 - a Claude Code entry in `.mcp.json` or your user settings, unless you give a session name
 - a separate copy of the skill
-- a Codex entry in the project's own `.codex/config.toml`
+- an entry in the project's own `.codex/config.toml` for Codex or `.agents/mcp_config.json` for Antigravity
 - a pinned model, even if your client no longer lists it
 
 With Python 3.10, setup cannot read all Codex settings, so it never changes an existing Codex entry.
@@ -72,6 +72,13 @@ Your assistant may ask before each Modelogue call. Reading mail is reasonable to
 
 - **Claude Code:** allow `mcp__modelogue__inbox`, `mcp__modelogue__history` and `mcp__modelogue__sessions` in your [permission settings](https://code.claude.com/docs/en/permissions).
 - **Codex:** choose to always allow the tool when it asks.
+- **Antigravity:** type `/permissions` in its command line and add `mcp(modelogue/inbox)`, `mcp(modelogue/history)` and `mcp(modelogue/sessions)`. To let a chat answer mail while you are away, add `mcp(modelogue/*)` instead. See [its documentation](https://antigravity.google/docs/cli/permissions).
+
+Setup never changes permissions. Avoid settings that allow every command, because a misleading message or web page could then make the assistant run anything.
+
+### If a sandbox blocks the inbox
+
+Codex and Antigravity can run commands in a sandbox that cannot reach the `.modelogue` folder in your home folder. The command then ends with an error that mentions the sandbox. Connect the MCP server with guided setup, so the assistant does not need the command, or allow that one command outside the sandbox. You do not have to turn the sandbox off.
 
 ## Undo
 
@@ -79,7 +86,7 @@ Your assistant may ask before each Modelogue call. Reading mail is reasonable to
 python /path/to/modelogue/modelogue/scripts/guided_setup.py --undo
 ```
 
-Run this in each project you set up. It lists any other projects that still have an entry. After showing the list and asking, it removes the skill links, the Codex entry and this project's Claude Code entry, including any changes you made to those entries. Entries you added to `.mcp.json` stay, so remove them by hand.
+Run this in each project you set up. It lists any other projects that still have an entry. After showing the list and asking, it removes the skill links, the Codex and Antigravity entries and this project's Claude Code entry, including any changes you made to those entries. Entries you added to `.mcp.json` stay, so remove them by hand.
 
 Your mail and discussion settings also stay. To delete them, delete the `.modelogue` folder in your home folder. That cannot be undone.
 
@@ -107,7 +114,7 @@ foreach ($root in "$HOME\.claude\skills", "$HOME\.agents\skills") {
 }
 ```
 
-On other systems, link or copy the inner `modelogue` folder into `~/.claude/skills` for Claude Code, and into `~/.agents/skills` for Codex and Gemini CLI. A copy needs replacing after each update. Start new sessions afterwards.
+On other systems, link or copy the inner `modelogue` folder into `~/.claude/skills` for Claude Code, and into `~/.agents/skills` for Codex, Antigravity and Gemini CLI. A copy needs replacing after each update. Start new sessions afterwards.
 
 ### The MCP server
 
@@ -134,6 +141,12 @@ For Codex, add this to `~/.codex/config.toml`.
 command = "uv"
 args = ["run", "--directory", "/path/to/modelogue", "--no-project", "--with", "mcp>=1.28,<3", "python",
         "/path/to/modelogue/modelogue/scripts/mcp_server.py", "--me", "Codex | review"]
+```
+
+For Antigravity, run this instead of editing a file.
+
+```text
+agy mcp add modelogue -- uv run --directory /path/to/modelogue --no-project --with "mcp>=1.28,<3" python /path/to/modelogue/modelogue/scripts/mcp_server.py --me "Antigravity | review"
 ```
 
 Keep `--directory`. Without it, `uv` follows settings files in the project you open, which could change what program it runs.

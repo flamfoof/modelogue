@@ -45,6 +45,21 @@ elif args[1] == "get":
 path.write_text(json.dumps(data))
 '''
 
+AGY = '''
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+path = Path.home() / ".gemini/config/mcp_config.json"
+data = json.loads((path.read_text() if path.exists() else "") or "{}")
+servers = data.setdefault("mcpServers", {})
+if args[1] == "add":
+    command = args[args.index("--") + 1:]
+    servers["modelogue"] = dict(command=command[0], args=command[1:], disabled=False)
+elif servers.pop("modelogue", None) is None:
+    sys.exit("not found")
+path.write_text(json.dumps(data))
+'''
+
 
 class SetupTest(unittest.TestCase):
     def setUp(self):
@@ -97,6 +112,74 @@ class SetupTest(unittest.TestCase):
     def snapshot(self):
         return {str(p.relative_to(self.root)): p.read_bytes() for p in self.root.rglob("*")
                 if p.is_file() and p.name != "calls.txt" and "skills" not in p.parts}
+
+    def antigravity(self, text=None):
+        """Add a stand-in for agy, which like the real one overwrites silently. Return its settings file."""
+        (self.root / "agy.py").write_text(AGY)
+        if os.name == "nt":
+            (self.root / "bin/agy.cmd").write_text(f'@"{sys.executable}" "{self.root / "agy.py"}" %*\n')
+        else:
+            (self.root / "bin/agy").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{self.root / "agy.py"}" "$@"\n')
+            (self.root / "bin/agy").chmod(0o755)
+        path = self.root / "home/.gemini/config/mcp_config.json"
+        path.parent.mkdir(parents=True)
+        if text is not None:
+            path.write_text(text)
+        return path
+
+    def test_antigravity_is_set_up_and_removed(self):
+        self.antigravity("")  # A new installation has an empty file.
+        output = self.run_setup("--apply", "--session", "demo", "--scope", "project")
+        self.assertEqual(self.entries()["antigravity"], "Antigravity | demo")
+        self.assertIn("mcp(modelogue/*)", output)
+        self.assertIn("Nothing to change", self.run_setup("--apply"))
+        self.run_setup("--undo", "--apply")
+        self.assertEqual(self.entries(), {})
+
+    def test_antigravity_permissions_are_never_changed(self):
+        self.antigravity()
+        settings = self.root / "home/.gemini/antigravity-cli/settings.json"
+        settings.parent.mkdir()
+        settings.write_text('{"model": "x"}')
+        self.run_setup("--apply")
+        self.assertEqual(settings.read_text(), '{"model": "x"}')
+
+    def test_antigravity_entries_of_others_are_left_alone(self):
+        other = json.dumps(dict(mcpServers=dict(modelogue=dict(command="other", args=["x"]))))
+        path = self.antigravity(other)
+        for options in (["--apply"], ["--undo", "--apply"]):
+            self.assertIn("left alone", self.run_setup("--client", "antigravity", *options))
+            self.assertEqual(path.read_text(), other)
+        path.write_text("{}")
+        (self.project / ".agents").mkdir()
+        (self.project / ".agents/mcp_config.json").write_text(other)
+        self.assertIn(".agents/mcp_config.json", self.run_setup("--client", "antigravity", "--apply"))
+        self.assertEqual(path.read_text(), "{}")
+
+    def test_antigravity_alone_needs_no_other_client(self):
+        self.antigravity()
+        output = self.run_setup("--client", "antigravity", "--apply")
+        self.assertEqual(self.entries(), {"antigravity": "Antigravity | my project"})
+        self.assertNotIn("discussions use", output)
+
+    def test_antigravity_is_not_offered_for_discussions(self):
+        self.antigravity()
+        self.assertIn("claude or codex", self.run_setup("--model", "antigravity=x", code=1))
+        self.run_setup("--profile", "economy", "--apply")
+        self.assertEqual(set(json.loads(self.settings.read_text())), {"claude", "codex"})
+
+    def test_removing_one_client_keeps_a_skill_that_another_uses(self):
+        self.antigravity()
+        self.run_setup("--apply")
+        shared = self.skills()[1]
+        self.assertIn("still used by Codex", self.run_setup("--client", "antigravity", "--undo", "--apply"))
+        self.assertTrue((shared / "SKILL.md").is_file())
+        self.run_setup("--client", "codex", "--undo", "--apply")
+        self.assertFalse(os.path.lexists(shared))
+
+    def test_a_missing_antigravity_is_only_mentioned_on_request(self):
+        self.assertNotIn("Antigravity", self.run_setup())
+        self.assertIn("Antigravity: not found", self.run_setup("--client", "antigravity", code=1))
 
     def test_preview_changes_nothing(self):
         before = self.snapshot()

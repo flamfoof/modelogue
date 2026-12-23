@@ -21,7 +21,7 @@ You can use it by asking your assistant, through MCP tools, or from the command 
 
 ## Install
 
-You need Python 3.10 or later, and Claude Code or Codex. Setup also needs [uv](https://docs.astral.sh/uv/) or the MCP SDK (`python -m pip install mcp`).
+You need Python 3.10 or later, and Claude Code, Codex or Antigravity. Setup also needs [uv](https://docs.astral.sh/uv/) or the MCP SDK (`python -m pip install mcp`).
 
 1. Download Modelogue and keep the folder. Your assistants use it in place.
 
@@ -39,7 +39,7 @@ You need Python 3.10 or later, and Claude Code or Codex. Setup also needs [uv](h
 
 4. Check the list of changes and type `y`.
 
-5. Restart Claude Code and Codex.
+5. Restart your assistants.
 
 Setup makes no model calls and can [undo its changes](docs/setup.md#undo). For Gemini CLI or an installation by hand, see [Setup](docs/setup.md#install-by-hand).
 
@@ -110,13 +110,15 @@ The first command prints this. `queued` is the message ID, so use it in place of
 
 ## What has been tested
 
-Last checked in December 2026 with Claude Code 2.1.355, Codex CLI 0.179.0 and Python 3.14.
+Last checked in December 2026 with Claude Code 2.1.355, Codex CLI 0.179.0, Antigravity CLI 1.6.3 and Python 3.14.
 
 | Client or system | Status |
 |---|---|
 | Claude Code on Windows | Live mail exchange through MCP, setup, and discussions |
 | Codex CLI on Windows | Live mail exchange through MCP, setup, and discussions |
 | Codex desktop app | MCP server not tested |
+| Antigravity CLI on Windows | Live mail exchange through MCP, and setup. Not available for discussions or alerts. |
+| Antigravity desktop app | Live mail exchange through commands. MCP server not tested. |
 | Gemini CLI | Not tested with a live session. Install by hand. |
 | Linux | Automated tests pass. Not tested with a live assistant. |
 | macOS | Not tested. It may work, because it shares most of its code with Linux. |

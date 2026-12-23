@@ -40,6 +40,12 @@ class RenameTest(unittest.TestCase):
     def bodies(self, me, *args):
         return [row["body"] for row in self.cli(me, *(args or ("inbox",)))]
 
+    def test_a_blocked_inbox_mentions_the_sandbox(self):
+        (self.board / "board.sqlite3").mkdir(parents=True)
+        error = self.cli(OLD, "inbox", code=2)
+        self.assertIn("sandbox", error)
+        self.assertIn("guided_setup.py", error)
+
     def test_unread_mail_moves_and_can_be_answered(self):
         self.cli(PEER, "send", OLD, "handled")
         self.cli(OLD, "ack", 1)
