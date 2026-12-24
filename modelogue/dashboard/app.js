@@ -8,7 +8,7 @@ const participants = t => t.members || [t.sender, t.recipient];
 const title = t => participants(t).map(agent).join(t.members ? " · " : " ↔ ");
 const labels = {agreed:"Agreed", running:"Running", budget:"Message limit", turn_limit:"Turn limit",
   agent_budget:"Agent limit", usage_limit:"Usage limit", interrupted:"Interrupted", error:"Error", manual:"Messages"};
-let all = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0, found = {}, searches = 0;
+let all = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0, found = {}, searches = 0, fresh = 0;
 
 const ENVELOPES = {unread:"M3 6h18v13H3zM3 7l9 7 9-7", read:"M3 10l9-6 9 6v10H3zM3 10l9 6 9-6"};
 
@@ -92,8 +92,12 @@ function list() {
     const match = found[t.id];
     if (match) detail.before(highlight(el("small","match",match.text)));
     b.onclick = () => {
+      if (opened !== t.id) fresh = t.unread ? t.seen : 0;
       opened = t.id;
-      selectThread(t,false,match?.id);
+      // Starting at the last message already read gives the new ones their context.
+      if (match) selectThread(t,{from:match.id});
+      else if (t.unread) selectThread(t,{from:Math.max(t.seen,t.id),to:"fresh"});
+      else selectThread(t);
     };
     $("list").append(b);
   }
@@ -156,6 +160,12 @@ function draw() {
     el("h1","",title(t)),el("p","sub",participants(t).join("  /  ")));
   $("messages").replaceChildren();
   for (const msg of page) {
+    if (fresh && msg.id > fresh && !$("fresh") && page[0].id <= fresh) {
+      const line = el("div","fresh","New");
+      line.id = "fresh";
+      line.setAttribute("role","separator");
+      $("messages").append(line);
+    }
     const article = el("article"), body = el("div");
     article.id = "m"+msg.id;
     const who = agent(msg.sender), type = who.toLowerCase();
@@ -203,18 +213,20 @@ async function look(items) {
 function seen() {
   if (current && current.id === opened && document.hasFocus()) look([current]);
 }
-async function selectThread(t, older=false, from) {
+async function selectThread(t, {older=false, from, to, keep=false}={}) {
   const id = ++request;
   try {
     const next = await get("messages?root="+t.id+(older ? "&before="+page[0].id : from ? "&from="+from : ""));
     if (id !== request) return;
-    const scroll = $("scroll"), offset = scroll.scrollHeight - scroll.scrollTop;
+    const scroll = $("scroll"), top = scroll.scrollTop, offset = scroll.scrollHeight - top;
+    const atEnd = offset - scroll.clientHeight < 40;
     current = t;
     page = older ? next.concat(page) : next;
     list();
     draw();
-    scroll.scrollTop = older ? scroll.scrollHeight-offset : 0;
-    if (from) $("m"+from)?.scrollIntoView();
+    // New messages leave the reader's place alone, and follow along at the end.
+    scroll.scrollTop = older ? scroll.scrollHeight-offset : keep ? (atEnd ? scroll.scrollHeight : top) : 0;
+    if (!keep && !older) $(to || "m"+from)?.scrollIntoView();
     online(true);
     seen();
   } catch { online(false); version = ""; }
@@ -235,7 +247,9 @@ async function refresh(force=false) {
       list();
       $("messages").replaceChildren(el("p","empty","Send a message to start a conversation."));
     } else if (current?.id !== t.id || current.last_id !== t.last_id || force) {
-      await selectThread(t);
+      const same = current?.id === t.id && page.length > 0;
+      if (same && !fresh && t.last_id > current.last_id && !(t.id === opened && document.hasFocus())) fresh = current.last_id;
+      await selectThread(t,same ? {from:page[0].id, keep:true} : {});
     } else {
       current = t;
       list();
@@ -293,6 +307,7 @@ $("place").onchange = () => {
   request++;
   // Clear at once, so a slow or failed request never shows one inbox under another's name.
   current = opened = undefined;
+  fresh = 0;
   all = [];
   page = [];
   version = "";
@@ -385,7 +400,7 @@ $("readAll").onclick = () => look(all);
 // Reading the conversation shown at the start counts once the reader uses it.
 $("thread").onpointerdown = () => { opened = current?.id; seen(); };
 addEventListener("focus",seen);
-$("older").onclick = () => selectThread(current,true);
+$("older").onclick = () => selectThread(current,{older:true});
 $("refresh").onclick = () => places().then(() => refresh(true));
 places().then(() => refresh());
 setInterval(() => { if (!document.hidden) refresh(); },3000);

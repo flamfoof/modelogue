@@ -300,14 +300,15 @@ def dashboard(db, opened=None, notes=None):
                             if any((t["report"] or {}).get("stop") == "running" for t in items):
                                 version = f"{version}-running"
                             for item in items:
-                                item["unread"] = item["last_id"] > seen.get(str(item["id"]), 0)
+                                item["seen"] = seen.get(str(item["id"]), 0)
+                                item["unread"] = item["last_id"] > item["seen"]
                             payload = dict(version=version, threads=items)
                         elif route == "search":
                             payload = search(db, params.get("q", [""])[0])
                         else:
                             before = int(params["before"][0]) if "before" in params else None
                             start = int(params["from"][0]) if "from" in params else None
-                            payload = messages(db, int(params["root"][0]), before, 3, start)
+                            payload = messages(db, int(params["root"][0]), before, 3 if before is None else 20, start)
                     data = json.dumps(payload).encode()
                 except (KeyError, ValueError, OverflowError):
                     self.send_error(400)
