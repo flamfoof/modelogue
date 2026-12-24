@@ -279,6 +279,30 @@ class ScopeTest(unittest.TestCase):
         self.bodies(one)
         self.assertNotIn("--folder", self.errors)
 
+    def test_an_empty_inbox_says_where_the_mail_is(self):
+        app, tool = self.repo("app"), self.repo("tool")
+        self.cli(app, A, "scope", "project")
+        self.cli(app, A, "send", B, "hello")
+        before = sorted(self.home.rglob("*"))
+        for command in ("inbox", "history"):
+            self.assertEqual(self.cli(tool, B, command), [])
+            self.assertIn(f"{B} has mail in the inbox for app", self.errors)
+            self.assertIn("--folder", self.errors)
+        self.assertGreaterEqual(len(before) + 3, len(sorted(self.home.rglob("*"))))
+        # A misspelled own name, and nothing to say about an ordinary empty inbox.
+        self.cli(app, A, "send", "Codex | reviewer", "hello")
+        self.cli(app, "Codex | reviewr", "inbox")
+        self.assertIn("Codex | reviewer?", self.errors)
+        self.cli(app, "Codex | reviewer", "inbox")
+        self.assertEqual(self.errors, "")
+        self.cli(app, B, "ack", "1")
+        self.cli(app, B, "inbox")
+        self.assertEqual(self.errors, "")
+        self.cli(tool, A, "send", B, "here too")
+        self.cli(tool, B, "inbox", "--new")
+        self.cli(tool, B, "inbox", "--new")
+        self.assertEqual(self.errors, "")
+
     def test_sending_names_a_separate_inbox(self):
         one = self.repo("one")
         self.assertNotIn("inbox", self.cli(one, A, "send", B, "x"))

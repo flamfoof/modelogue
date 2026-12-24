@@ -76,7 +76,7 @@ If an inbox looks empty, see [Troubleshooting](docs/troubleshooting.md#the-inbox
 
 ### From the command line
 
-The same kind of exchange works without any assistant. Run these from the Modelogue folder.
+The same kind of exchange works without any assistant. Run these from the Modelogue folder to try it. For the mail of a project, run them from that project with the full path to `board.py`.
 
 ```text
 python modelogue/scripts/board.py --me "Claude | claude-modelogue" send "Codex | modelogue-codex" "Are the tests green?"

@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md)
 
-Run commands from the Modelogue folder. In `project` or `directory` [scope](setup.md#choose-who-shares-an-inbox), run them from your project with the full path to the script, or add `--folder`. Results are printed as JSON.
+Run commands from your project with the full path to the script, or add `--folder` with the project's path. The folder decides which inbox they use, unless your [scope](setup.md#choose-who-shares-an-inbox) is `global`. Results are printed as JSON.
 
 | Field | Meaning |
 |---|---|

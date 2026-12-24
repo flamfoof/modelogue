@@ -111,22 +111,52 @@ def history(db, args, inboxes):
     return [dict(row) for row in rows]
 
 
-def sessions(folder):
-    """List known sessions without creating an inbox or registering the caller."""
+def look(folder):
+    """Open a board read-only, or return None if there is none."""
     path = Path(folder).absolute() / "board.sqlite3"
     try:
         path.stat()  # Unlike exists(), this reports a board that cannot be read.
     except FileNotFoundError:
-        return []
+        return None
     # Read-only, so a board that moves away now is not replaced by an empty one.
     # as_uri() would turn a network share into a host name, which SQLite refuses.
     location = path.as_posix()
     uri = "file://" + ("" if location.startswith("/") else "/") + quote(location) + "?mode=ro"
     try:
-        db = sqlite3.connect(uri, uri=True)
+        return sqlite3.connect(uri, uri=True)
     except sqlite3.OperationalError:
         if path.exists():
             raise
+        return None
+
+
+def missing(db, me, place):
+    """Explain an empty inbox: the name is misspelled, or its mail is in another inbox."""
+    known = mailboxes.correspondents(db)
+    if me.lower() in known:
+        return None
+    close = mailboxes.similar(me, known.values())
+    if close:
+        return f"{me} has no mail here. Did you mean {close}?"
+    found = []
+    for other in scopes.everywhere():
+        if other.folder != place.folder:
+            try:
+                with closing(look(other.folder)) as board:
+                    found += [other.name] * (me.lower() in mailboxes.correspondents(board))
+            except (sqlite3.Error, OSError, AttributeError):  # An old or damaged board, or one that just moved.
+                continue
+    if found:
+        return (f"This is the inbox for {place.name}. {me} has mail in the inbox for {', '.join(found[:3])}"
+                f"{' and others' if len(found) > 3 else ''}. To read it, run this from that folder or add --folder "
+                "with its path before the command.")
+    return None
+
+
+def sessions(folder):
+    """List known sessions without creating an inbox or registering the caller."""
+    db = look(folder)
+    if not db:
         return []
     with closing(db):
         db.row_factory = sqlite3.Row
@@ -594,6 +624,9 @@ def main():
                 if parent:
                     print(f"This folder has its own inbox. To read the one for {parent}, add --folder before the "
                           "command.", file=sys.stderr)
+            hint = args.action in ("inbox", "history") and not result and missing(db, args.me, place)
+            if hint:
+                print(hint, file=sys.stderr)
             output = render(result, args.compact)
             if args.action in ("history", "inbox") and args.tokens:
                 size = len(tokenizer.encode_ordinary(output))

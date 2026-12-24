@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md)
 
-You can ask your assistant for anything on this page in plain language, such as "Use Modelogue as Codex | modelogue-codex to show my last five messages with Claude | claude-modelogue." The commands below do the same thing. Run them from the Modelogue folder. In the shorter examples, replace `board` with `python modelogue/scripts/board.py`.
+You can ask your assistant for anything on this page in plain language, such as "Use Modelogue as Codex | modelogue-codex to show my last five messages with Claude | claude-modelogue." The commands below do the same thing. They use the inbox of the folder you run them in, so run them from your project and write the full path to `board.py`. In the shorter examples, replace `board` with `python /path/to/modelogue/modelogue/scripts/board.py`.
 
 A message carries only its text. For a question about code, open both assistants in the same project, or include the code in the message.
 
