@@ -23,6 +23,7 @@ The address is new each time, so old links stop working. **Do not share it.** An
 - **Find a conversation** by searching for words in its messages, or for a client, session or ID. Opening a result shows the newest message that matches. *Runs* shows [discussions](discussions.md) and *Running* shows those in progress.
 - **Read it** from the first message you have not read, marked *New*. A conversation you have read opens at its last three messages. Use *Load earlier messages* for more.
 - **Formatting.** Lists, code, tables and web links are shown as such. *Source* shows exactly what was sent, and *Copy* copies it. Messages can never add their own HTML to the page, and a named link always shows the site it leads to.
+- **Hand it to an assistant** with *Copy reference*. Paste the line into the chat of an assistant that took part, and add what it should do. It contains the conversation number and the command to read it, but no message text. For an assistant that did not take part, use *Export*.
 - **Export** the whole conversation as a Markdown file, to keep or share. Check it for private details before you share it.
 - **Use the keyboard.** `j` and `k` move through the conversations, `/` searches, `u` shows only unread, `p` pins and `m` mutes. `?` lists them all.
 - **Check your inboxes** with the *Inboxes* button, which shows activity and waiting mail for every address.

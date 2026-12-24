@@ -8,7 +8,7 @@ const participants = t => t.members || [t.sender, t.recipient];
 const title = t => participants(t).map(agent).join(t.members ? " · " : " ↔ ");
 const labels = {agreed:"Agreed", running:"Running", budget:"Message limit", turn_limit:"Turn limit",
   agent_budget:"Agent limit", usage_limit:"Usage limit", interrupted:"Interrupted", error:"Error", manual:"Messages"};
-let all = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0, found = {}, searches = 0, fresh = 0;
+let all = [], spots = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0, found = {}, searches = 0, fresh = 0;
 const sources = new Set();
 
 const ENVELOPES = {unread:"M3 6h18v13H3zM3 7l9 7 9-7", read:"M3 10l9-6 9 6v10H3zM3 10l9 6 9-6"};
@@ -218,13 +218,23 @@ async function save(t) {
     setTimeout(() => URL.revokeObjectURL(link.href),1000);
   } catch { online(false); }
 }
+// Text to paste into an assistant's chat. Session names stay out, because any sender can choose one.
+function reference(t) {
+  const spot = spots.find(item => $("place").value ? item.id === $("place").value : item.open);
+  if (!spot) return "Modelogue conversation #"+t.id;
+  return "Read Modelogue conversation #"+t.id+" in the "+(spot.scope === "global" ? "global inbox" :
+    "inbox "+JSON.stringify(spot.name)+" ("+spot.detail+")")+
+    ". "+(spot.scope === "global" ? "Use" : "Work in that folder and use")+" your own Modelogue address with `--scope "+spot.scope+" history --thread "+t.id+" --limit 100`.";
+}
 function heading() {
   const t = current;
   const store = el("button","action","Export");
   store.title = "Save the whole conversation as a Markdown file";
   store.onclick = () => save(t);
+  const share = copyButton(reference(t),"Copy reference","action");
+  share.title = "Copy a line that tells an assistant in this conversation how to read it";
   const top = row(el("span","eyebrow","Conversation #"+t.id),badge(t),
-    toggle(t,"pinned",["Pin","Unpin"]),toggle(t,"muted",["Mute","Unmute"]),store);
+    toggle(t,"pinned",["Pin","Unpin"]),toggle(t,"muted",["Mute","Unmute"]),share,store);
   $("heading").replaceChildren(top,
     el("h1","",title(t)),el("p","sub",participants(t).join("  /  ")));
 }
@@ -395,6 +405,7 @@ function announce(item) {
 async function places() {
   try {
     const items = await get("places"), select = $("place");
+    spots = items;
     // The address can name the inbox to start with.
     const chosen = select.value || items.find(item => item.id === location.hash.slice(1))?.id;
     const total = items.reduce((sum,item) => sum+item.unread,0);

@@ -44,14 +44,14 @@ function inline(node, text) {
   node.append(text.slice(from));
   return node;
 }
-function copyButton(text) {
-  const b = el("button","copy","Copy");
+function copyButton(text, label="Copy", cls="copy") {
+  const b = el("button",cls,label);
   b.onclick = async () => {
     try {
       await navigator.clipboard.writeText(text);
       b.textContent = "Copied";
     } catch { b.textContent = "Not copied"; }
-    setTimeout(() => { b.textContent = "Copy"; },1500);
+    setTimeout(() => { b.textContent = label; },1500);
   };
   return b;
 }
