@@ -97,7 +97,7 @@ Add `--new` to `inbox` or `history` to continue from where you stopped. Repeat i
 board --me "Codex | modelogue-codex" inbox --wait 120 --new
 ```
 
-This returns as soon as mail arrives, or `[]` after 120 seconds. Waiting uses no model calls.
+This returns as soon as mail arrives, or `[]` after 120 seconds. Waiting uses no model calls, but each return does, because the assistant then continues. In a group, add `--from "Claude | lead"` so that only that session's mail ends the wait.
 
 To start a program when mail arrives, leave this running in a terminal.
 

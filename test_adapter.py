@@ -57,6 +57,21 @@ class AdapterTest(Disposable):
         self.assertEqual(ids(a.inbox()), [])
         self.assertEqual(ids(a.history(peer=B)), [first, answer])
 
+    def test_a_wait_can_be_for_one_sender(self):
+        lead, helper, me = "Claude | lead", "Claude | qa", "Claude | ui"
+        self.cli(lead, "send", me, "--cc", helper, "the plan")
+        self.assertEqual([row["body"] for row in self.cli(me, "inbox", "--new")], ["the plan"])
+        self.cli(helper, "reply", "1", "done")
+        # Others' mail does not end the wait, and mail that was already read does not come back.
+        self.assertEqual(self.cli(me, "inbox", "--new", "--from", lead, "--wait", "1"), [])
+        self.cli(lead, "reply", "2", "merged")
+        self.assertEqual([row["body"] for row in self.cli(me, "inbox", "--new", "--from", "claude | LEAD")], ["merged"])
+        self.assertEqual(self.cli(me, "inbox", "--new", "--from", lead), [])
+        # The skipped message is not lost.
+        self.assertIn("done", [row["body"] for row in self.cli(me, "inbox", "--new")])
+        self.cli(lead, "rename", "Claude | boss")
+        self.assertEqual(len(self.cli(me, "inbox", "--from", lead)), 2)
+
     def test_a_dash_reads_the_text_from_standard_input(self):
         tricky = "It's a \"test\" with $HOME, `ticks` and é.\n\n  Second line\n"
 

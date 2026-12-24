@@ -134,13 +134,21 @@ PENDING = """ FROM messages WHERE id IN (
         ) AND id NOT IN (SELECT message_id FROM hidden_mail WHERE address=?)"""
 
 
-def pending(db, me, after, limit):
-    return [dict(row) for row in db.execute("SELECT *" + PENDING + " ORDER BY id LIMIT ?",
-                                          (*pending_ids(me, after), limit))]
+def sent_by(db, peer):
+    """Return the SQL condition and values that keep only one sender's mail, under any of its names."""
+    senders = names(db, peer) if peer else []
+    return f" AND {among('sender', senders)}" if peer else "", senders
 
 
-def waiting(db, me, after):
-    return db.execute("SELECT count(*)" + PENDING, pending_ids(me, after)).fetchone()[0]
+def pending(db, me, after, limit, peer=None):
+    only, senders = sent_by(db, peer)
+    return [dict(row) for row in db.execute("SELECT *" + PENDING + only + " ORDER BY id LIMIT ?",
+                                          (*pending_ids(me, after), *senders, limit))]
+
+
+def waiting(db, me, after, peer=None):
+    only, senders = sent_by(db, peer)
+    return db.execute("SELECT count(*)" + PENDING + only, (*pending_ids(me, after), *senders)).fetchone()[0]
 
 
 def similar(name, addresses):

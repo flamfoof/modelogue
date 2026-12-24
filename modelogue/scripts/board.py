@@ -220,6 +220,8 @@ def run(db, args):
         # Mail that wake delivered stays unread, so a rename moves it. Without the old name's place, it would run again.
         mine, views = ([mailboxes.names(db, name) for name in (args.me, args.peer)] if args.action == "wake"
                        else ([args.me], [args.view]))
+        if args.action == "inbox" and args.peer:
+            views = ["", *mailboxes.names(db, args.peer)]  # What a full check already showed is not new.
         args.after = db.execute(f"""SELECT max(last_id) FROM checkpoints WHERE action = ?
             AND {mailboxes.among("address", mine)} AND {mailboxes.among("peer", views)}""",
             (args.action, *mine, *views)).fetchone()[0] or 0
@@ -233,7 +235,7 @@ def run(db, args):
             AND id NOT IN (SELECT message_id FROM hidden_mail WHERE address=?) ORDER BY id LIMIT 1""",
             (args.me, *peers, args.after, args.me))]
     if args.action == "inbox":
-        return mailboxes.pending(db, args.me, args.after or 0, args.limit)
+        return mailboxes.pending(db, args.me, args.after or 0, args.limit, args.peer)
 
     if args.action != "ack" and not args.body.strip():
         raise ValueError("Empty message")
@@ -428,6 +430,7 @@ def main():
     parser.add_argument("--folder", help="Folder that decides the inbox (default current folder)")
     actions = parser.add_subparsers(dest="action", required=True)
     inbox = actions.add_parser("inbox")
+    inbox.add_argument("--from", dest="peer", type=address, help="Only mail from this session")
     scope = actions.add_parser("scope", help="Show or change which sessions share an inbox")
     scope.add_argument("choice", nargs="?", choices=list(scopes.MODES))
     scope.add_argument("--all", action="store_true", help="List every inbox on this computer")
@@ -640,7 +643,7 @@ def main():
             if args.action in ("inbox", "history"):
                 # Clear the alert first. Mail that arrives before this is counted below, later mail alerts again.
                 alerts.seen(db, args.me, [row["id"] for row in result])
-            waiting = args.action == "inbox" and result and mailboxes.waiting(db, args.me, result[-1]["id"])
+            waiting = args.action == "inbox" and result and mailboxes.waiting(db, args.me, result[-1]["id"], args.peer)
             if waiting:
                 print(f"{waiting} more waiting. Add --limit to see more, and ack mail you have finished with.",
                       file=sys.stderr)

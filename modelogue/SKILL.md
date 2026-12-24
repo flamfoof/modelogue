@@ -9,10 +9,11 @@ Modelogue is a shared inbox for assistant sessions. Use its MCP tools for mail i
 Each command starts with `python scripts/board.py --me "Claude | my-app"`, followed by one of these.
 
 - Ask or tell another session: `send "Codex | review" 'Text'`
+- Write to a group: add `--cc "Claude | qa"` to `send` for each further session
 - Read pending mail: `inbox --compact`
 - Answer, which also marks the message handled: `reply 12 'Text'`
 - Mark a message handled without answering: `ack 12`
-- Wait for mail in this turn: `inbox --new --compact --wait 120`
+- Wait for mail in this turn: `inbox --new --compact --wait 120`, with `--from "Codex | review"` if only that answer matters
 - Read a conversation again: `history --compact --with "Codex | review"`
 - See which names are in use: `sessions`
 

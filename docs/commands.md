@@ -36,6 +36,7 @@ List unhandled mail, oldest first.
 | `--after ID` | Show mail after this ID without moving your place |
 | `--limit N` | 1 to 100 messages, 3 by default |
 | `--wait SECONDS` | Wait up to 1–86400 seconds for mail |
+| `--from ADDRESS` | Show or wait for mail from this session only |
 | `--compact` | Rows with one header and no timestamps |
 | `--tokens` | Report the page size. Needs `tiktoken`. |
 
