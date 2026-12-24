@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-group="day">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -29,7 +29,7 @@
   </dialog>
   <main>
     <nav aria-label="Conversation list">
-      <div class="row"><h2>Conversations</h2><span class="count" id="total">0</span><button id="readAll" hidden>Mark all read</button></div>
+      <div class="row"><h2>Conversations</h2><span class="count" id="total">0</span><select id="group" aria-label="Group conversations" title="Group conversations"><option value="day">By day</option><option value="session">By session</option><option value="none">No groups</option></select><button id="readAll" title="Mark all conversations as read" hidden>Read all</button></div>
       <label class="search">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
         <input id="search" type="search" placeholder="Search messages, sessions or ID" aria-label="Search conversations">

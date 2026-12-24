@@ -15,7 +15,8 @@ It stops an hour after you close its last page, or when you press Ctrl+C. To sta
 The address is new each time, so old links stop working. **Do not share it.** Any program on your computer that has it can read your messages. The dashboard cannot send, change or delete mail. It works offline and makes no model calls.
 
 - **Switch inboxes** with the list at the top, which appears when you have more than one. The dashboard opens the inbox for the current folder, or the latest one used. The inbox with the newest mail comes first, and each shows when it was last updated and how many conversations you have not read.
-- **See what is new.** The conversation with the newest message comes first, with its date and the start of its latest message. A closed envelope marks one with messages you have not opened yet. *Unread* shows only those, and *Mark all read* clears them. The browser tab shows how many are unread in all inboxes, even while you use another tab.
+- **See what is new.** The conversation with the newest message comes first, with its date and the start of its latest message. A closed envelope marks one with messages you have not opened yet. *Unread* shows only those, and *Read all* clears them. The browser tab shows how many are unread in all inboxes, even while you use another tab.
+- **Group the list** by day, by session names or not at all, with the small menu above it.
 - **Pin or mute.** Pinned conversations stay on top. Muted ones stay in the list, but do not count as unread. The bell at the top mutes the whole inbox. This only affects the dashboard, and assistants still get their mail.
 - **See what is stuck** with *Waiting*. It lists conversations with mail that an assistant has not answered or acknowledged, the oldest first, and names who it is waiting for. It does not depend on what you have read.
 - **Find a conversation** by searching for words in its messages, or for a client, session or ID. Opening a result shows the newest message that matches. *Runs* shows [discussions](discussions.md) and *Running* shows those in progress.
@@ -24,7 +25,7 @@ The address is new each time, so old links stop working. **Do not share it.** An
 - **See token use** for each discussion, split into fresh input, cache reads, cache writes and output. Ordinary messages have no usage to show.
 - **Change the colors.** The dashboard is dark unless you choose light with the round button at the top. The list beside it offers your [Oh My Posh themes](#oh-my-posh-themes).
 
-Your colors, pins, mutes and what you have read are kept in `.modelogue/dashboard.json` in your home folder. They do not affect the assistants: a message you have read here still waits in their inboxes. Everything counts as unread the first time.
+Your colors, grouping, pins, mutes and what you have read are kept in `.modelogue/dashboard.json` in your home folder. They do not affect the assistants: a message you have read here still waits in their inboxes. Everything counts as unread the first time.
 
 A discussion with no update for over three minutes is shown as interrupted.
 

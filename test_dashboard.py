@@ -250,6 +250,9 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual(post("theme", "light"), 204)
             get, post = self.serve(notes)
             self.assertIn('data-theme="light"', get())
+            self.assertIn('data-group="day"', get())
+            self.assertEqual((post("group", "session"), post("group", "x"), post("group", [])), (204, 400, 400))
+            self.assertIn('data-group="session"', get())
             notes.write_text("damaged", encoding="utf-8")
             self.assertIn('data-theme="dark"', self.serve(notes)[0]())
 

@@ -122,6 +122,9 @@ def connect(folder):
     return db
 
 
+GROUPS = ("day", "session", "none")
+
+
 class Notes:
     """The reader's theme and the newest message seen in each conversation, kept beside the inboxes."""
 
@@ -151,6 +154,16 @@ class Notes:
         if theme not in ("dark", "light"):
             raise ValueError("Unknown theme")
         self.load()["theme"] = theme
+        self.save()
+
+    def group(self):
+        name = self.load().get("group")
+        return name if name in GROUPS else GROUPS[0]
+
+    def arrange(self, name):
+        if name not in GROUPS:
+            raise ValueError("Unknown grouping")
+        self.load()["group"] = name
         self.save()
 
     def colors(self):
@@ -291,7 +304,7 @@ def dashboard(db, opened=None, notes=None):
             sent = self.rfile.read(size) if 0 < size <= 1_000_000 else b""
             # Browsers always send Origin with a POST, so another site cannot use a leaked address.
             if (not self.allowed(url) or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
-                    or route not in ("seen", "flag", "theme", "colors")):
+                    or route not in ("seen", "flag", "group", "theme", "colors")):
                 self.send_error(404)
                 return
             try:
@@ -299,6 +312,8 @@ def dashboard(db, opened=None, notes=None):
                 with lock:
                     if route == "theme":
                         notes.choose(body)
+                    elif route == "group":
+                        notes.arrange(body)
                     elif route == "colors":
                         notes.paint(body)
                     else:
@@ -327,6 +342,7 @@ def dashboard(db, opened=None, notes=None):
                 if not route:  # Send the chosen theme with the page, so it does not flash.
                     with lock:
                         data = data.replace(b'data-theme="dark"', f'data-theme="{notes.theme()}"'.encode())
+                        data = data.replace(b'data-group="day"', f'data-group="{notes.group()}"'.encode())
             elif route == "theme.css":
                 mime = "text/css"
                 with lock:

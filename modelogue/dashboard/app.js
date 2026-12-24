@@ -81,6 +81,21 @@ function highlight(node) {
 const plain = text => text.replace(/```\w*|[`*]{1,3}/g,"");
 // Muted conversations stay in the list but never ask for attention.
 const isNew = t => t.unread && !t.muted;
+function day(utc) {
+  const full = when(utc);
+  return full.slice(0,full.lastIndexOf(","));
+}
+// Return [group name, conversation] pairs. Groups follow the order of their first conversation.
+function grouped(items) {
+  const mode = filter === "waiting" ? "none" : $("group").value, groups = new Map();
+  for (const t of items) {
+    const name = mode === "none" ? "" : t.pinned ? "Pinned" : mode === "day" ? day(t.updated_utc) :
+      participants(t).map(session).sort().filter((name,at,names) => name !== names[at-1]).join(" / ");
+    if (!groups.has(name)) groups.set(name,[]);
+    groups.get(name).push([name,t]);
+  }
+  return [...groups.values()].flat();
+}
 function list() {
   const visible = all.filter(t => (filter === "all" || filter === "unread" && (isNew(t) || t.id === opened) || filter === "waiting" && t.waiting || filter === "runs" && t.report ||
     filter === "active" && t.report?.stop === "running") &&
@@ -91,7 +106,10 @@ function list() {
   $("readAll").hidden = !all.some(isNew);
   $("list").replaceChildren();
   if (!visible.length) $("list").append(el("p","empty","No matching conversations"));
-  for (const t of visible) {
+  let heading;
+  for (const [name,t] of grouped(visible)) {
+    if (name !== heading) $("list").append(el("h3","group",name));
+    heading = name;
     const b = el("button","thread"+(isNew(t) ? " unread" : "")+(t.muted ? " muted" : ""));
     b.setAttribute("aria-current", t.id === current?.id);
     b.title = participants(t).join(" / ");
@@ -438,6 +456,11 @@ $("colors").onchange = async () => {
 };
 themes();
 $("quiet").onclick = () => flag(null,"muted",$("quiet").getAttribute("aria-pressed") !== "true");
+$("group").value = document.documentElement.dataset.group;
+$("group").onchange = () => {
+  list();
+  get("group",$("group").value).catch(() => online(false));
+};
 $("readAll").onclick = () => look(all);
 // Reading the conversation shown at the start counts once the reader uses it.
 $("thread").onpointerdown = () => { opened = current?.id; seen(); };
