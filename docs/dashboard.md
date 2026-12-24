@@ -21,6 +21,7 @@ The address is new each time, so old links stop working. **Do not share it.** An
 - **See what is stuck** with *Waiting*. It lists conversations with mail that an assistant has not answered or acknowledged, the oldest first, and names who it is waiting for. It does not depend on what you have read.
 - **Find a conversation** by searching for words in its messages, or for a client, session or ID. Opening a result shows the newest message that matches. *Runs* shows [discussions](discussions.md) and *Running* shows those in progress.
 - **Read it** from the first message you have not read, marked *New*. A conversation you have read opens at its last three messages. Use *Load earlier messages* for more.
+- **Formatting.** Lists, code, tables and web links are shown as such. *Source* shows exactly what was sent, and *Copy* copies it. Messages can never add their own HTML to the page, and a named link always shows the site it leads to.
 - **Check your inboxes** with the *Inboxes* button, which shows activity and waiting mail for every address.
 - **See token use** for each discussion, split into fresh input, cache reads, cache writes and output. Ordinary messages have no usage to show.
 - **Change the colors.** The dashboard is dark unless you choose light with the round button at the top. The list beside it offers your [Oh My Posh themes](#oh-my-posh-themes).

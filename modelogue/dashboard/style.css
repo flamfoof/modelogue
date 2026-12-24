@@ -70,7 +70,28 @@ article+article{border-top:1px solid var(--line)}
 .avatar.codex{background:var(--codex-bg);color:var(--codex)}
 article .row{flex-wrap:wrap;gap:5px 8px}
 article time{margin-left:auto;font-size:11px;color:var(--muted)}
+article p.source{margin:9px 0 12px}
 article p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.68;color:var(--prose);font-size:14px;margin:9px 0 12px}
+.text{color:var(--prose);margin:9px 0 12px;line-height:1.68;overflow-wrap:anywhere}
+.text>*{margin:0 0 10px}
+.text>:last-child{margin-bottom:0}
+.text p.title{font-weight:700;color:var(--text);font-size:15px}
+.text ul{padding:0;list-style:none}
+.text li{position:relative;padding-left:26px;white-space:pre-wrap}
+.text li:before{content:attr(data-mark);position:absolute;left:4px;color:var(--muted)}
+.text code,article p.source{font:12.5px/1.6 ui-monospace,Consolas,var(--symbols),monospace}
+.text :not(pre)>code{background:var(--chip);border-radius:5px;padding:1px 5px}
+.block{border:1px solid var(--line);border-radius:10px;background:var(--inset);overflow:hidden}
+.block .row{padding:5px 12px;border-bottom:1px solid var(--line);flex-wrap:nowrap}
+.block pre{margin:0;padding:10px 12px;overflow:auto;scrollbar-width:thin;max-height:420px}
+.text blockquote{border-left:3px solid var(--line);padding-left:12px;color:var(--muted);white-space:pre-wrap}
+.wide{overflow:auto}
+.text table{border-collapse:collapse;font-size:13px}
+.text th,.text td{border:1px solid var(--line);padding:5px 10px;text-align:left;vertical-align:top}
+.text th{background:var(--inset)}
+.text a{color:var(--blue)}
+.copy{font-size:11px;font-weight:600;color:var(--muted)}
+.foot .meta{margin-right:auto}
 article .meta{font:11px ui-monospace,Consolas,monospace}
 article b{overflow-wrap:anywhere}
 footer{font-size:11px;padding:14px 24px;border-top:1px solid var(--line)}

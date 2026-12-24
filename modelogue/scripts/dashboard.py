@@ -270,7 +270,7 @@ def dashboard(db, opened=None, notes=None):
     # Read once, so updating Modelogue cannot give an open dashboard a newer page than its server.
     assets = {route: ((site / name).read_bytes(), mime) for route, name, mime in (
         ("", "dashboard.html", "text/html"), ("style.css", "style.css", "text/css"),
-        ("app.js", "app.js", "text/javascript"), ("icon.ico", "icon.ico", "image/x-icon"))}
+        ("app.js", "app.js", "text/javascript"), ("format.js", "format.js", "text/javascript"), ("icon.ico", "icon.ico", "image/x-icon"))}
 
     class Server(ThreadingHTTPServer):
         used = True

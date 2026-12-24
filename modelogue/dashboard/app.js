@@ -9,6 +9,7 @@ const title = t => participants(t).map(agent).join(t.members ? " · " : " ↔ ")
 const labels = {agreed:"Agreed", running:"Running", budget:"Message limit", turn_limit:"Turn limit",
   agent_budget:"Agent limit", usage_limit:"Usage limit", interrupted:"Interrupted", error:"Error", manual:"Messages"};
 let all = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0, found = {}, searches = 0, fresh = 0;
+const sources = new Set();
 
 const ENVELOPES = {unread:"M3 6h18v13H3zM3 7l9 7 9-7", read:"M3 10l9-6 9 6v10H3zM3 10l9 6 9-6"};
 
@@ -232,8 +233,19 @@ function draw() {
         turn.reported_models?.length ? "Reported "+turn.reported_models.join(", ") : "Model unreported");
     }
     if (!t.members && !msg.handled_by) meta.push("Pending");
+    const foot = row(el("div","meta",meta.join("  ·  ")),copyButton(msg.body));
+    const source = el("button","copy",sources.has(msg.id) ? "Formatted" : "Source");
+    source.title = "Switch between the formatted message and exactly what was sent";
+    source.onclick = () => {
+      if (!sources.delete(msg.id)) sources.add(msg.id);
+      const top = $("scroll").scrollTop;
+      draw();
+      $("scroll").scrollTop = top;
+    };
+    foot.append(source);
+    foot.classList.add("foot");
     body.append(row(el("b","",who),el("small","",session(msg.sender)),stamp(msg.sent_utc)),
-      highlight(el("p","",msg.body)),el("div","meta",meta.join("  ·  ")));
+      highlight(sources.has(msg.id) ? el("p","source",msg.body) : format(msg.body)),foot);
     article.append(el("div","avatar "+(type==="codex" || type==="claude" ? type : ""),who.slice(0,2).toUpperCase()),body);
     $("messages").append(article);
   }
@@ -366,6 +378,7 @@ $("place").onchange = () => {
   request++;
   // Clear at once, so a slow or failed request never shows one inbox under another's name.
   current = opened = undefined;
+  sources.clear();
   fresh = 0;
   all = [];
   page = [];
