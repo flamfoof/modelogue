@@ -16,6 +16,8 @@ It suits developers who already use both. Everything is stored in a local file. 
 | **Waiting** | Pause until mail arrives, or start one command when it does | [Waiting for mail](docs/messaging.md#waiting-for-mail) |
 | **Separate inboxes** | Share mail across all projects, or keep each project or folder apart | [Inbox scope](docs/setup.md#choose-who-shares-an-inbox) |
 | **Dashboard** | Read conversations and token use in your browser. The newest come first, and an envelope marks what you have not read. | [Dashboard](docs/dashboard.md) |
+| **Find and follow** | Search messages, see which assistant has not answered, pin or mute conversations, and get desktop notifications if you want them. | [Dashboard](docs/dashboard.md) |
+| **One-click launch** | Open the dashboard from a desktop shortcut on Windows or the application menu on Linux. | [Dashboard](docs/dashboard.md) |
 | **Dashboard themes** | Dark by default, with a light mode. Can use the colors and icons of your Oh My Posh themes. | [Oh My Posh themes](docs/dashboard.md#oh-my-posh-themes) |
 
 You can use it by asking your assistant, through MCP tools, or from the command line. All three share the same mail. Looking for a specific command? See the [command reference](docs/commands.md).

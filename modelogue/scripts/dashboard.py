@@ -111,9 +111,23 @@ def messages(db, root, before=None, limit=100, start=None):
         )
         SELECT * FROM messages WHERE id IN (
             SELECT id FROM chain WHERE (? IS NULL OR id < ?) ORDER BY id DESC
-            LIMIT max(?, (SELECT min(count(*), 500) FROM chain WHERE id >= ?))
-        ) ORDER BY id""", (root, before, before, limit, start))
+            LIMIT CASE WHEN ? < 0 THEN -1 ELSE max(?, (SELECT min(count(*), 500) FROM chain WHERE id >= ?)) END
+        ) ORDER BY id""", (root, before, before, limit, limit, start))
     return [dict(row) for row in rows]
+
+
+def export(db, root):
+    """Return a whole conversation as Markdown."""
+    items = messages(db, root, limit=-1)
+    if not items:
+        raise ValueError("Unknown conversation")
+    parts = [f"# Conversation #{root}"]
+    for item in items:
+        reply = f", reply to #{item['reply_to']}" if item["reply_to"] else ""
+        # Quoting every line keeps a message from passing for the heading of another one.
+        body = "\n".join(f"> {line}".rstrip() for line in item["body"].splitlines())
+        parts.append(f"## {item['sender']} to {item['recipient']}\n\n#{item['id']}{reply}, {item['sent_utc']} UTC\n\n{body}")
+    return "\n\n".join(parts) + "\n"
 
 
 def connect(folder):
@@ -368,7 +382,7 @@ def dashboard(db, opened=None, notes=None, port=0):
             elif route == "themes":
                 with lock:
                     data = json.dumps(dict(names=sorted(posh.available(), key=str.lower), chosen=notes.colors())).encode()
-            elif route in ("threads", "messages", "inboxes", "places", "search"):
+            elif route in ("threads", "messages", "inboxes", "places", "search", "export"):
                 params = parse_qs(url.query)
                 try:
                     with lock:
@@ -408,6 +422,8 @@ def dashboard(db, opened=None, notes=None, port=0):
                             payload = dict(version=version, threads=items)
                         elif route == "search":
                             payload = search(db, params.get("q", [""])[0])
+                        elif route == "export":
+                            payload = export(db, int(params["root"][0]))
                         else:
                             before = int(params["before"][0]) if "before" in params else None
                             start = int(params["from"][0]) if "from" in params else None

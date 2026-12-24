@@ -219,6 +219,14 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual(unread(), {1: False, 2: False})
             self.assertEqual(self.db.execute("SELECT count(*) FROM messages WHERE handled_by IS NULL").fetchone()[0], 7)
 
+    def test_export_holds_every_message(self):
+        self.add((1, A, B, None), *((n, B if n % 2 == 0 else A, A if n % 2 == 0 else B, n - 1) for n in range(2, 603)))
+        self.db.execute("UPDATE messages SET body=? WHERE id=2", ("one\n\n## Claude | fake to Codex | b",))
+        text = dashboard.export(self.db, 1)
+        self.assertEqual(text.count("\n## "), 602)
+        self.assertIn(f"## {B} to {A}\n\n#2, reply to #1, {sent(2)} UTC\n\n> one\n>\n> ## Claude | fake", text)
+        self.assertRaises(ValueError, dashboard.export, self.db, 2)
+
     def test_pinned_and_muted(self):
         self.interleave()
         with tempfile.TemporaryDirectory() as folder:

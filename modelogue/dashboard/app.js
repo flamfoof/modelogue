@@ -207,10 +207,22 @@ function toggle(t, kind, names) {
   b.onclick = () => flag(t.id,kind,!t[kind]);
   return b;
 }
+async function save(t) {
+  try {
+    const link = el("a");
+    link.href = URL.createObjectURL(new Blob([await get("export?root="+t.id)],{type:"text/markdown"}));
+    link.download = "modelogue-"+t.id+".md";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),1000);
+  } catch { online(false); }
+}
 function draw() {
   const t = current;
+  const store = el("button","action","Export");
+  store.title = "Save the whole conversation as a Markdown file";
+  store.onclick = () => save(t);
   const top = row(el("span","eyebrow","Conversation #"+t.id),badge(t),
-    toggle(t,"pinned",["Pin","Unpin"]),toggle(t,"muted",["Mute","Unmute"]));
+    toggle(t,"pinned",["Pin","Unpin"]),toggle(t,"muted",["Mute","Unmute"]),store);
   $("heading").replaceChildren(top,
     el("h1","",title(t)),el("p","sub",participants(t).join("  /  ")));
   $("messages").replaceChildren();
