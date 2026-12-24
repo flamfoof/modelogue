@@ -110,6 +110,10 @@ Show which inbox this folder uses. Add `global`, `project` or `directory` to cha
 |---|---|
 | `--all` | List every inbox on this computer |
 
+### idle
+
+Show how long `wake --keep` lets a chat be idle before it starts a new one. Add 1 to 168 to change it for every project, for example `idle 1`. It is 12 hours unless you change it.
+
 ### alerts
 
 Show whether mail can alert this chat. See [Alert an open chat](messaging.md#alert-an-open-chat).
@@ -156,7 +160,7 @@ Show or change the model settings for discussions.
 | `--from ADDRESS` | Only mail from this session. Required. |
 | `--wait SECONDS` | Wait up to 1–86400 seconds. Required. |
 | `--reply` | [Send the command's output back](messaging.md#send-the-answer-back) as the answer |
-| `--keep [HOURS]` | [Continue one Claude Code chat](messaging.md#keep-one-chat-between-messages) until it has been idle this long. Default 24 hours. |
+| `--keep [HOURS]` | [Continue one Claude Code chat](messaging.md#keep-one-chat-between-messages) until it has been idle this long. Without a number, the [`idle`](#idle) setting counts. |
 
 ## Dashboard
 

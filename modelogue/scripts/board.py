@@ -423,8 +423,10 @@ def main():
     chat.add_argument("task")
     wake = actions.add_parser("wake", help="Run one local command with a direct message on stdin")
     wake.add_argument("--from", dest="peer", required=True, type=address)
-    wake.add_argument("--keep", nargs="?", type=int, const=kept.HOURS, metavar="HOURS",
-                      help=f"Continue one Claude Code chat until it is idle this long (default {kept.HOURS})")
+    wake.add_argument("--keep", nargs="?", type=int, const=True, metavar="HOURS",
+                      help="Continue one Claude Code chat until it is idle this long (default: the idle setting)")
+    idle = actions.add_parser("idle", help="Show or change how long wake --keep lets a chat be idle")
+    idle.add_argument("hours", nargs="?", type=int, help=f"1-{kept.MOST_HOURS}, normally {kept.HOURS}")
     wake.add_argument("--reply", action="store_true", help="Send the command's output back as the answer")
     wake.add_argument("command", nargs=argparse.REMAINDER, help="-- executable [arguments...]")
     wake.set_defaults(new=True)
@@ -491,6 +493,7 @@ def main():
             if args.reply:
                 check_reply(args.command[2:])
             if args.keep is not None:
+                args.keep = kept.idle() if args.keep is True else args.keep
                 kept.check(program, args.command[2:], args.keep)
         except ValueError as error:
             parser.error(str(error))
@@ -498,6 +501,9 @@ def main():
         parser.error("--max-tokens must be positive")
     folder = scopes.home()
     try:
+        if args.action == "idle":
+            print(json.dumps(dict(hours=kept.idle(args.hours))))
+            return
         if args.action == "scope":
             if args.choice:
                 scopes.save(args.choice)

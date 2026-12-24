@@ -182,14 +182,14 @@ class KeepTest(unittest.TestCase):
         sent, again, data = self.deliver("two")
         self.assertEqual((sent[0], again, data["body"], data["earlier"]), ("--resume", chat, "two", []))
 
-    def test_chat_ends_after_a_day_without_activity(self):
+    def test_chat_ends_after_half_a_day_without_activity(self):
         chat = self.deliver("one")[1]
-        self.idle(23)
+        self.idle(11)
         self.assertEqual(self.deliver("two")[1], chat)
-        # The second message started the day again.
-        self.idle(23)
+        # The second message started the time again.
+        self.idle(11)
         self.assertEqual(self.deliver("three")[1], chat)
-        self.idle(25)
+        self.idle(13)
         sent, fresh, data = self.deliver("four")
         self.assertEqual(sent[0], "--session-id")
         self.assertNotEqual(fresh, chat)
@@ -197,11 +197,44 @@ class KeepTest(unittest.TestCase):
         self.assertEqual(data["body"], "four")
 
     def test_hours_can_be_chosen(self):
-        chat = self.deliver("one", "--keep", "12")[1]
-        self.idle(11)
-        self.assertEqual(self.deliver("two", "--keep", "12")[1], chat)
-        self.idle(13)
-        self.assertNotEqual(self.deliver("three", "--keep", "12")[1], chat)
+        chat = self.deliver("one", "--keep", "30")[1]
+        self.idle(29)
+        self.assertEqual(self.deliver("two", "--keep", "30")[1], chat)
+        self.idle(31)
+        self.assertNotEqual(self.deliver("three", "--keep", "30")[1], chat)
+
+    def test_hours_can_be_saved(self):
+        idle = lambda *hours: json.loads(self.board("Claude | seat", "idle", *hours))["hours"]
+        self.assertEqual(idle(), 12)
+        self.assertEqual(idle("1"), 1)
+        self.board("Claude | seat", "scope", "directory")  # Another setting in the same file.
+        self.assertEqual(idle(), 1)
+        self.assertEqual(json.loads(self.board("Claude | seat", "scope"))["scope"], "directory")
+        chat = self.deliver("one")[1]
+        self.idle(0.9)
+        self.assertEqual(self.deliver("two")[1], chat)
+        self.idle(1.1)
+        fresh = self.deliver("three")[1]
+        self.assertNotEqual(fresh, chat)
+        # A number on the command wins.
+        self.idle(2)
+        self.assertEqual(self.deliver("four", "--keep", "3")[1], fresh)
+        self.assertIn("between 1 and 168", self.board("Claude | seat", "idle", "0", code=2))
+        (self.root / ".modelogue/settings.json").write_text('{"scope": "directory", "keep_hours": "x"}')
+        self.assertIn("settings.json", self.board("Claude | seat", "idle", code=2))
+
+    def test_chat_ends_after_fifty_messages(self):
+        chat = self.deliver("one")[1]
+        self.assertEqual(self.deliver("two")[1], chat)
+        path, = (self.root / ".modelogue").rglob("board.sqlite3")
+        with closing(sqlite3.connect(path)) as db, db:
+            self.assertEqual(db.execute("SELECT runs FROM kept_chats").fetchone()[0], 2)
+            db.execute("UPDATE kept_chats SET runs = 49")
+        self.assertEqual(self.deliver("fifty")[1], chat)
+        sent, fresh, data = self.deliver("next")
+        self.assertNotEqual(fresh, chat)
+        self.assertEqual([row["body"] for row in data["earlier"]], ["one", "two", "fifty"])
+        self.assertEqual(self.deliver("more")[1], fresh)
 
     def test_new_chat_reads_only_the_latest_mail_of_this_conversation(self):
         for number in range(25):
@@ -247,7 +280,7 @@ class KeepTest(unittest.TestCase):
                                           "send", "Claude | lead", text])
         self.deliver("one", ANSWER=answer("answer one"))
         self.assertEqual(self.deliver("two", ANSWER=answer("answer two"))[2]["earlier"], [])
-        self.idle(25)
+        self.idle(13)
         # A new chat did not write those, so it needs them.
         self.assertEqual([row["body"] for row in self.deliver("three")[2]["earlier"]],
                          ["one", "answer one", "two", "answer two"])
@@ -268,7 +301,7 @@ class KeepTest(unittest.TestCase):
         wake("Claude | lead")
         self.assertEqual((calls()[-1][0][:2], calls()[-1][1]["body"]), (["--resume", chat], "sent after the rename"))
         self.board("Claude | chief", "send", "Claude | desk", "last")
-        self.idle(25)
+        self.idle(13)
         wake("Claude | chief")
         self.assertEqual([row["body"] for row in calls()[-1][1]["earlier"]],
                          ["one", "sent before the rename", "sent after the rename"])

@@ -30,23 +30,43 @@ def home():
 
 def saved():
     """Return the chosen scope, or None. A damaged file must not fall back to sharing."""
-    path = home() / "settings.json"
-    try:
-        scope = json.loads(path.read_text(encoding="utf-8")).get("scope")
-    except FileNotFoundError:
+    path, known = home() / "settings.json", settings()
+    if known is None or list(known) == ["keep_hours"]:  # Saving that one does not choose a scope.
         return None
-    except (ValueError, AttributeError) as error:
-        raise ValueError(f"Cannot read {path}: {error}") from error
+    scope = known.get("scope")
     if scope not in MODES:
         raise ValueError(f"No valid scope in {path}. Run the scope command with {', '.join(MODES)}")
     return scope
 
 
+def settings():
+    """Return everything in the settings file, or None if there is none."""
+    path = home() / "settings.json"
+    try:
+        known = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except ValueError as error:
+        raise ValueError(f"Cannot read {path}: {error}") from error
+    if not isinstance(known, dict):
+        raise ValueError(f"Cannot read {path}: expected an object")
+    return known
+
+
 def save(scope):
+    store("scope", scope)
+
+
+def store(name, value):
+    """Change one setting and keep the others. A damaged file is replaced."""
     home().mkdir(mode=0o700, exist_ok=True)
     path = home() / "settings.json"
+    try:
+        known = settings() or {}
+    except ValueError:
+        known = {}
     draft = path.with_name(f"settings.{os.getpid()}.tmp")
-    draft.write_text(json.dumps({"scope": scope}, indent=2) + "\n", encoding="utf-8")
+    draft.write_text(json.dumps({**known, name: value}, indent=2) + "\n", encoding="utf-8")
     os.replace(draft, path)
 
 
