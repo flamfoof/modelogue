@@ -459,18 +459,21 @@ def main():
     send = actions.add_parser("send")
     send.add_argument("to", type=address)
     send.add_argument("--cc", action="append", type=address, help="Additional named group participant")
-    send.add_argument("body")
+    send.add_argument("body", help="The message, or - to read it from standard input")
     send.add_argument("--alert", action="store_true", help="Alert the other chat, and this one when it answers")
     actions.add_parser("ack").add_argument("id", type=message_id)
     reply = actions.add_parser("reply")
     reply.add_argument("id", type=message_id)
-    reply.add_argument("body")
+    reply.add_argument("body", help="The message, or - to read it from standard input")
     for command in (send, reply):
         command.add_argument("--max-tokens", type=int, help="Reject longer bodies before sending")
     for command in (send, reply, inbox, past):
         command.add_argument("--tokens", action="store_true", help="Report o200k_base body or page tokens on stderr")
     args = parser.parse_args()
     try:
+        if args.action in ("send", "reply") and args.body == "-":
+            # Text from standard input needs no quoting. PowerShell may add a byte order mark.
+            args.body = sys.stdin.buffer.read().decode("utf-8-sig").replace("\r\n", "\n").rstrip("\n")
         if args.action in ("history", "inbox"):
             check_page(args)
         if args.action == "converse":

@@ -5,7 +5,10 @@ const fmt = n => n.toLocaleString("en-US");
 const agent = name => name.split(" | ")[0];
 const session = name => name.split(" | ")[1] || "Shared";
 const participants = t => t.members || [t.sender, t.recipient];
-const title = t => participants(t).map(agent).join(t.members ? " · " : " ↔ ");
+// Client names say nothing when all are the same, so the sessions name the conversation then.
+const alike = t => new Set(participants(t).map(agent)).size === 1 && new Set(participants(t).map(session)).size > 1;
+const names = t => alike(t) ? [session,agent] : [agent,session];
+const title = t => participants(t).map(names(t)[0]).join(t.members ? " · " : " ↔ ");
 const labels = {agreed:"Agreed", running:"Running", budget:"Message limit", turn_limit:"Turn limit",
   agent_budget:"Agent limit", usage_limit:"Usage limit", interrupted:"Interrupted", error:"Error", manual:"Messages"};
 let all = [], spots = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0, found = {}, searches = 0, fresh = 0, lost = "";
@@ -125,12 +128,12 @@ function list() {
       detail.replaceChildren(el("span","",ago(t.waiting.since)+" for "+t.waiting.on.map(name => session(name)+" ("+agent(name)+")").join(", ")));
       detail.title = t.waiting.on.join(", ");
     }
-    b.append(line,el("small","",participants(t).map(session).join(" / ")),detail);
+    b.append(line,el("small","",alike(t) ? agent(participants(t)[0]) : participants(t).map(session).join(" / ")),detail);
     const match = found[t.id];
     if (match) detail.before(highlight(el("small","match",match.text)));
     else {
       const preview = el("small","preview");
-      preview.append(el("b","",agent(t.last_sender)+": "),plain(t.preview));
+      preview.append(el("b","",names(t)[0](t.last_sender)+": "),plain(t.preview));
       detail.before(preview);
     }
     b.onclick = () => {
@@ -273,7 +276,7 @@ function draw() {
     };
     foot.append(source);
     foot.classList.add("foot");
-    body.append(row(el("b","",who),el("small","",session(msg.sender)),stamp(msg.sent_utc)),
+    body.append(row(...names(current).map((name,at) => el(at ? "small" : "b","",name(msg.sender))),stamp(msg.sent_utc)),
       highlight(sources.has(msg.id) ? el("p","source",msg.body) : format(msg.body)),foot);
     article.append(el("div","avatar "+(type==="codex" || type==="claude" ? type : ""),who.slice(0,2).toUpperCase()),body);
     $("messages").append(article);

@@ -57,6 +57,25 @@ class AdapterTest(Disposable):
         self.assertEqual(ids(a.inbox()), [])
         self.assertEqual(ids(a.history(peer=B)), [first, answer])
 
+    def test_a_dash_reads_the_text_from_standard_input(self):
+        tricky = "It's a \"test\" with $HOME, `ticks` and é.\n\n  Second line\n"
+
+        def run(text, *args, code=0):
+            result = subprocess.run([sys.executable, SCRIPTS / "board.py", "--me", A, *args], input=text, capture_output=True,
+                                    env=dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home)))
+            self.assertEqual(result.returncode, code, result.stderr)
+            return result
+
+        run(tricky.encode(), "send", B, "-")
+        run(b"\xef\xbb\xbf" + tricky.replace("\n", "\r\n").encode(), "send", B, "-")
+        reader = self.open(B)
+        bodies = [row["body"] for row in reader.inbox()["messages"]]
+        self.assertEqual(bodies, [tricky.rstrip("\n")] * 2)
+        reader.send(A, "question")
+        run(tricky.encode(), "reply", "3", "-")
+        for bad in (b"", b" \n", b"\xff\xfe"):
+            run(bad, "send", B, "-", code=2)
+
     def test_inbox_reports_how_many_more_are_waiting(self):
         sender, reader = self.open(A), self.open(B)
         for number in range(5):
