@@ -162,9 +162,11 @@ def dashboard(db, opened=None, notes=None):
     connections = {opened: db}
     prefix = "/" + secrets.token_urlsafe(24) + "/"
     lock = threading.Lock()
-    assets = {"": ("dashboard.html", "text/html"), "style.css": ("style.css", "text/css"),
-              "app.js": ("app.js", "text/javascript")}
     site = Path(__file__).resolve().parent.parent / "dashboard"
+    # Read once, so updating Modelogue cannot give an open dashboard a newer page than its server.
+    assets = {route: ((site / name).read_bytes(), mime) for route, name, mime in (
+        ("", "dashboard.html", "text/html"), ("style.css", "style.css", "text/css"),
+        ("app.js", "app.js", "text/javascript"))}
 
     class Server(ThreadingHTTPServer):
         def server_close(self):
@@ -221,8 +223,7 @@ def dashboard(db, opened=None, notes=None):
             route = url.path[len(prefix):]
             mime = "application/json"
             if route in assets:
-                name, mime = assets[route]
-                data = (site / name).read_bytes()
+                data, mime = assets[route]
                 if not route:  # Send the chosen theme with the page, so it does not flash.
                     with lock:
                         data = data.replace(b'data-theme="dark"', f'data-theme="{notes.theme()}"'.encode())
