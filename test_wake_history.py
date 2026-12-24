@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Repeated wake deliveries must not leave saved chats behind.
+"""Wake deliveries leave no saved chats behind, unless --keep continues one of them.
 
 Runs the documented Claude command with the installed client against a local stand-in for the API.
 Mail and client settings are disposable, and no model is called."""
@@ -8,11 +8,13 @@ import os
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -47,6 +49,7 @@ class Api(BaseHTTPRequestHandler):
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        self.server.seen.append(json.dumps(request.get("messages")))
         text = {"type": "text", "text": "ok"}
         message = {"id": "msg_test", "type": "message", "role": "assistant", "model": "test", "content": [text],
                    "stop_reason": "end_turn", "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
@@ -73,16 +76,30 @@ class WakeHistoryTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("claude"), "Claude Code is not installed")
     def test_repeated_deliveries_leave_no_chats(self):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Api)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        server = self.server()
         command = [part for part in recipe() if part != FLAG]
         # The first case shows that this test can see a saved chat.
         self.assertEqual(self.saved_chats(server, command), 2)
         self.assertEqual(self.saved_chats(server, [*command, FLAG]), 0)
 
-    def saved_chats(self, server, command):
+    def server(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Api)
+        server.seen = []
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    @unittest.skipUnless(shutil.which("claude"), "Claude Code is not installed")
+    def test_kept_chat_remembers_earlier_deliveries(self):
+        server = self.server()
+        command = [part for part in recipe() if part != FLAG]
+        self.assertEqual(self.saved_chats(server, command, "--keep"), 1)
+        last = [seen for seen in server.seen if "Disposable message 1" in seen][-1]
+        self.assertIn("Disposable message 0", last)
+        self.assertIn('"role": "assistant"', last)
+
+    def saved_chats(self, server, command, *options):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             for name in ("config", "work", "mail"):
@@ -103,8 +120,140 @@ class WakeHistoryTest(unittest.TestCase):
             for number in range(2):
                 board("Claude | lead", "send", "Claude | seat", f"Disposable message {number}")
                 self.assertIn("ok", board("Claude | seat", "wake", "--from", "Claude | lead", "--wait", "5",
-                                          "--", *command))
+                                          *options, "--", *command))
             return len(list((root / "config").glob("projects/**/*.jsonl")))
+
+CLIENT = """import json, os, sys
+with open(os.environ["CALLS"], "a", encoding="utf-8") as log:
+    log.write(json.dumps([sys.argv[1:], json.loads(sys.stdin.buffer.read())]) + "\\n")
+sys.exit(int(os.environ.get("CLIENT_EXIT", "0")))
+"""
+
+
+class KeepTest(unittest.TestCase):
+    """Which chat a delivery goes to, checked with a stand-in for the client."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        for name in ("mail", "work", "other", "bin"):
+            (self.root / name).mkdir()
+        (self.root / "client.py").write_text(CLIENT, encoding="utf-8")
+        if os.name == "nt":
+            self.client = self.root / "bin/claude.cmd"
+            self.client.write_text(f'@"{sys.executable}" "{self.root / "client.py"}" %*\n')
+        else:
+            self.client = self.root / "bin/claude"
+            self.client.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{self.root / "client.py"}" "$@"\n')
+            self.client.chmod(0o755)
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("MODELOGUE")}
+        self.env.update(HOME=str(self.root), USERPROFILE=str(self.root), CALLS=str(self.root / "calls"))
+
+    def board(self, me, *args, code=0, work="work", **env):
+        result = subprocess.run(
+            [sys.executable, BOARD, "--folder", self.root / "mail", "--me", me, *args], env=dict(self.env, **env),
+            cwd=self.root / work, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result.stdout if code == 0 else result.stderr
+
+    def deliver(self, body, *options, arguments=("-p", "hi"), me="Claude | seat", **settings):
+        """Send one message and wake the client. Return its arguments, chat ID and input."""
+        if body:
+            self.board("Claude | lead", "send", me, body)
+        self.board(me, "wake", "--from", "Claude | lead", "--wait", "1", *(options or ("--keep",)),
+                   "--", str(self.client), *arguments, **settings)
+        sent, data = json.loads((self.root / "calls").read_text(encoding="utf-8").splitlines()[-1])
+        return sent, sent[1], data
+
+    def idle(self, hours):
+        paths = list((self.root / ".modelogue").rglob("board.sqlite3"))
+        self.assertEqual(len(paths), 1)
+        with closing(sqlite3.connect(paths[0])) as db, db:
+            self.assertEqual(db.execute("UPDATE kept_chats SET last_used = last_used - ?", (hours * 3600,)).rowcount, 1)
+
+    def test_next_message_continues_the_same_chat(self):
+        sent, chat, data = self.deliver("one")
+        self.assertEqual((sent[0], sent[-2:], data["body"], data["earlier"]), ("--session-id", ["-p", "hi"], "one", []))
+        self.assertIn("--name", sent)
+        sent, again, data = self.deliver("two")
+        self.assertEqual((sent[0], again, data["body"], data["earlier"]), ("--resume", chat, "two", []))
+
+    def test_chat_ends_after_a_day_without_activity(self):
+        chat = self.deliver("one")[1]
+        self.idle(23)
+        self.assertEqual(self.deliver("two")[1], chat)
+        # The second message started the day again.
+        self.idle(23)
+        self.assertEqual(self.deliver("three")[1], chat)
+        self.idle(25)
+        sent, fresh, data = self.deliver("four")
+        self.assertEqual(sent[0], "--session-id")
+        self.assertNotEqual(fresh, chat)
+        self.assertEqual([row["body"] for row in data["earlier"]], ["one", "two", "three"])
+        self.assertEqual(data["body"], "four")
+
+    def test_hours_can_be_chosen(self):
+        chat = self.deliver("one", "--keep", "12")[1]
+        self.idle(11)
+        self.assertEqual(self.deliver("two", "--keep", "12")[1], chat)
+        self.idle(13)
+        self.assertNotEqual(self.deliver("three", "--keep", "12")[1], chat)
+
+    def test_new_chat_reads_only_the_latest_mail_of_this_conversation(self):
+        for number in range(25):
+            self.board("Claude | lead", "send", "Claude | seat", f"old {number}")
+        self.board("Claude | other", "send", "Claude | seat", "someone else")
+        self.board("Claude | seat", "send", "Claude | lead", "my answer")
+        for number in range(25):
+            data = self.deliver("", *(("--wait", "1")))[2]
+        self.assertNotIn("earlier", data)
+        data = self.deliver("now")[2]
+        self.assertEqual([row["body"] for row in data["earlier"]], [f"old {n}" for n in range(6, 25)] + ["my answer"])
+
+    def test_continued_chat_gets_what_others_wrote_meanwhile(self):
+        self.deliver("one")
+        self.board("Claude | seat", "send", "Claude | lead", "answered from another window")
+        self.assertEqual([row["body"] for row in self.deliver("two")[2]["earlier"]], ["answered from another window"])
+
+    def test_failed_chat_is_replaced(self):
+        chat = self.deliver("one")[1]
+        self.board("Claude | lead", "send", "Claude | seat", "two")
+        self.board("Claude | seat", "wake", "--from", "Claude | lead", "--wait", "1", "--keep", "--",
+                   str(self.client), "-p", "hi", code=3, CLIENT_EXIT="3")
+        sent, fresh, data = self.deliver("")
+        self.assertEqual((sent[0], data["body"], [row["body"] for row in data["earlier"]]),
+                         ("--session-id", "two", ["one"]))
+        self.assertNotEqual(fresh, chat)
+
+    def test_other_arguments_folder_or_session_use_another_chat(self):
+        chat = self.deliver("one")[1]
+        self.assertNotEqual(self.deliver("two", me="Claude | second")[1], chat)
+        self.assertEqual(self.deliver("three")[1], chat)
+        changed = self.deliver("four", arguments=("-p", "other"))[1]
+        self.assertNotEqual(changed, chat)
+        self.assertNotEqual(self.deliver("five", arguments=("-p", "other"), work="other")[1], changed)
+
+    def test_deleting_the_inbox_ends_the_chat(self):
+        chat = self.deliver("one")[1]
+        code = json.loads(self.board("Claude | seat", "delete"))["confirm"]
+        self.assertEqual(self.deliver("two")[1], chat)
+        code = json.loads(self.board("Claude | seat", "delete"))["confirm"]
+        self.board("Claude | seat", "delete", "--confirm", code)
+        self.board("Claude | seat", "restore")
+        self.assertNotEqual(self.deliver("three")[1], chat)
+
+    def test_refuses_what_it_cannot_keep(self):
+        def refused(*command, keep=("--keep",)):
+            return self.board("Claude | seat", "wake", "--from", "Claude | lead", "--wait", "1", *keep, "--",
+                              *command, code=2)
+
+        self.assertIn("Claude Code", refused(sys.executable, "-c", "pass"))
+        for option in (FLAG, "--resume", "-c", "--session-id=x"):
+            self.assertIn(option.split("=")[0], refused(str(self.client), "-p", option))
+        for hours in ("0", "169"):
+            self.assertIn("--keep", refused(str(self.client), "-p", keep=("--keep", hours)))
+        self.assertFalse((self.root / "calls").exists())
 
 
 if __name__ == "__main__":

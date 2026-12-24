@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 import alerts
 from delivery import notify, wait_for_mail, wake_lock
+import kept
 import mailboxes
 import scopes
 
@@ -152,6 +153,10 @@ def run(db, args):
         offline INTEGER NOT NULL)""")
     mailboxes.setup(db)
     if args.action in ("inboxes", "archive", "restore", "delete"):
+        if args.action == "delete" and args.confirm:
+            result = mailboxes.manage(db, args)
+            kept.forget(db, args.me)  # A chat that remembers the deleted mail must not continue.
+            return result
         return mailboxes.manage(db, args)
     mailboxes.check_available(db, args.me)
     if args.action == "rename" and not db.execute("""SELECT 1 FROM sessions WHERE address=:me
@@ -350,6 +355,8 @@ def main():
     chat.add_argument("task")
     wake = actions.add_parser("wake", help="Run one local command with a direct message on stdin")
     wake.add_argument("--from", dest="peer", required=True, type=address)
+    wake.add_argument("--keep", nargs="?", type=int, const=kept.HOURS, metavar="HOURS",
+                      help=f"Continue one Claude Code chat until it is idle this long (default {kept.HOURS})")
     wake.add_argument("command", nargs=argparse.REMAINDER, help="-- executable [arguments...]")
     wake.set_defaults(new=True)
     for command in (inbox, wake):
@@ -413,6 +420,8 @@ def main():
             parser.error(f"{args.command[1]} was not found on PATH")
         try:
             check_arguments(program, args.command[2:])
+            if args.keep is not None:
+                kept.check(program, args.command[2:], args.keep)
         except ValueError as error:
             parser.error(str(error))
     if args.max_tokens is not None and args.max_tokens < 1:
@@ -511,10 +520,18 @@ def main():
                 sys.stdout.reconfigure(encoding="utf-8")
             if args.action == "wake" and result:
                 # The local operator chooses argv. Only stdin contains peer data.
-                child = subprocess.run(command_line([program, *args.command[2:]]), env=protected(),
-                                       input=json.dumps(result[0]).encode())
+                message, options, arguments = result[0], [], args.command[2:]
+                if args.keep is not None:
+                    chat, options, message = kept.open_chat(db, args.me, args.peer, message, args.keep, program, arguments)
+                child = subprocess.run(command_line([program, *options, *arguments]), env=protected(),
+                                       input=json.dumps(message).encode())
                 if child.returncode:
+                    if args.keep is not None:
+                        with db:  # The saved chat may be gone. Retry this message in a new one.
+                            kept.forget(db, args.me, args.peer)
                     raise SystemExit(child.returncode)
+                if args.keep is not None:
+                    kept.save(db, args.me, args.peer, chat, message, program, arguments)
             else:
                 print(output, flush=True)
             if args.action in ("inbox", "history"):
