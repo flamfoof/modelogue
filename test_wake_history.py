@@ -69,10 +69,9 @@ class Api(BaseHTTPRequestHandler):
 class WakeHistoryTest(unittest.TestCase):
     def test_documented_command_does_not_save_the_chat(self):
         self.assertIn(FLAG, recipe())
-        skill = (ROOT / "modelogue/SKILL.md").read_text(encoding="utf-8")
-        launch = next(line for line in skill.splitlines() if "`wake --from" in line)
+        skill = (ROOT / "modelogue/references/running.md").read_text(encoding="utf-8").split("## wake")[1].split("\n## ")[0]
         for flag in (FLAG, "--ephemeral"):
-            self.assertIn(flag, launch)
+            self.assertIn(flag, skill)
 
     @unittest.skipUnless(shutil.which("claude"), "Claude Code is not installed")
     def test_repeated_deliveries_leave_no_chats(self):

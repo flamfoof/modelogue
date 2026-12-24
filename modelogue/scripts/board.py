@@ -278,7 +278,7 @@ def perform(db, args):
     with db:
         result = run(db, args)
         if args.action == "send":
-            note = mailboxes.likely_typo(db, args.me, [args.to, *(getattr(args, "cc", None) or [])])
+            note = mailboxes.unused(db, args.me, [args.to, *(getattr(args, "cc", None) or [])])
             if wanted != args.to:
                 note = f"{wanted} is now {args.to}. Use the new name."
             if not getattr(args, "cc", None) and args.to != args.me:

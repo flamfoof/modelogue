@@ -143,13 +143,15 @@ def waiting(db, me, after):
     return db.execute("SELECT count(*)" + PENDING, pending_ids(me, after)).fetchone()[0]
 
 
-def likely_typo(db, me, names):
-    """Mention a recipient nobody has used when it closely resembles the same client's known session."""
+def unused(db, me, names):
+    """Mention a recipient that nobody has used, and a known session of the same client with a similar name."""
     known = {row[0].lower(): row[0] for row in db.execute("SELECT address FROM sessions")}
+    new = []
     for name in names:
         client, _, session = name.lower().partition(" | ")
         if name.lower() in known or not session:
             continue
+        new.append(name)
         # Different numbers or clearly different lengths are usually deliberate.
         others = [other for key in known if key != me.lower() and key.startswith(client + " | ")
                   and abs(len(other := key.partition(" | ")[2]) - len(session)) < 2
@@ -157,7 +159,7 @@ def likely_typo(db, me, names):
         close = difflib.get_close_matches(session, others, 1, 0.8)
         if close:
             return f"No session has used {name} yet. Did you mean {known[f'{client} | {close[0]}']}?"
-    return None
+    return new and f"No session has used {' or '.join(new)} yet. The message waits until one does." or None
 
 
 def unanswered(db, me, peer, sent):

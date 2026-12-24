@@ -46,6 +46,23 @@ class DocsTest(unittest.TestCase):
                 if anchor:
                     self.assertIn(anchor, anchors(path), f"{page.name}: {target}")
 
+    def test_the_skill_stays_short_and_its_links_work(self):
+        skill = ROOT / "modelogue/SKILL.md"
+        # Assistants read all of it for every request, so rarely needed parts belong in references.
+        self.assertLess(len(text(skill).split()), 650)
+        pages = [skill, *(ROOT / "modelogue/references").glob("*.md")]
+        for page in pages:
+            # Assistants copy addresses from the raw text, so an escaped pipe would end up in them.
+            self.assertNotIn("\\|", text(page), page.name)
+            for target in re.findall(r"\]\(([^)\s]+)\)", text(page)):
+                self.assertTrue((page.parent / target).exists(), f"{page.name}: {target}")
+            if page != skill:
+                self.assertIn(f"references/{page.name}", text(skill))
+        known = set(COMMANDS)
+        for page in pages:
+            for command in re.findall(r"^- [^`:]+: `(\w+)", text(page), re.MULTILINE):
+                self.assertIn(command, known, page.name)
+
     def test_every_page_is_reachable_from_the_readme(self):
         for page in (ROOT / "docs").glob("*.md"):
             self.assertIn(f"docs/{page.name}", text(ROOT / "README.md"))

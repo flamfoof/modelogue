@@ -687,6 +687,9 @@ def setup(args, ask):
                   "line and add mcp(modelogue/*) yourself. Setup never changes permissions.")
         if "claude" in ready and "codex" in ready:
             print(f"Then try this in Claude Code: /modelogue Ask {ready['codex']} to review the last commit.")
+        elif "claude" in ready:
+            print("Then try this in Claude Code: /modelogue Ask Claude | reviewer to review the last commit.\n"
+                  "Open a second chat in this project for the review: /modelogue As Claude | reviewer, check my inbox.")
 
 
 def main(argv=None, ask=None):

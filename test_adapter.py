@@ -75,14 +75,20 @@ class AdapterTest(Disposable):
         self.open("Codex | review").inbox()
         sender = self.open("Claude | review")
         self.assertIn("Codex | review?", sender.send("Codex | reviews", "hi")["note"])
-        for name in ("codex | REVIEW", "Codex | design", "Codex", "Gemini | review", "Codex | review-api",
-                     "Codex | review2"):
+        for name in ("codex | REVIEW", "Codex", "Claude | review"):
             self.assertNotIn("note", sender.send(name, "hi"))
+        for name in ("Codex | design", "Gemini | review", "Codex | review-api", "Codex | review2"):
+            note = sender.send(name, "hi")["note"]
+            self.assertIn(f"No session has used {name} yet", note)
+            self.assertNotIn("Did you mean", note)
+        self.open("Codex | design").inbox()
+        self.assertNotIn("note", sender.send("Codex | design", "hi"))
         self.assertIn("note", sender.send("Codex | reveiw", "hi", copies=["Gemini | c"]))
 
     def test_send_mentions_mail_it_may_answer(self):
         lead, seat = Adapter("Claude | lead", self.folder), Adapter("Codex | seat", self.folder)
         numbers = [lead.send("Codex | seat", f"question {n}")["queued"] for n in range(5)]
+        Adapter("Claude | other", self.folder).inbox()
         self.assertNotIn("note", seat.send("Claude | other", "unrelated"))
         seat.ack(numbers[4])
         note = seat.send("Claude | lead", "answer")["note"]

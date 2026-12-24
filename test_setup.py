@@ -796,6 +796,11 @@ class SetupTest(unittest.TestCase):
         path.chmod(0o755)
         return str(path.parent)
 
+    def test_one_client_gets_a_first_request_to_try(self):
+        output = self.run_setup("--apply", "--session", "demo", "--client", "claude")
+        self.assertIn("/modelogue Ask Claude | reviewer to review the last commit", output)
+        self.assertIn("/modelogue As Claude | reviewer, check my inbox", output)
+
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "MCP SDK unavailable")
     def test_check_completes_a_handoff_off_the_real_board(self):
         output = io.StringIO()
