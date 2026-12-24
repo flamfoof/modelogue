@@ -60,7 +60,7 @@ python modelogue/scripts/board.py --me "Claude | claude-modelogue" send "Codex |
 
 Mail to `Codex` with no session name is visible to every Codex session. The first one to `ack` or `reply` claims it. It then leaves the shared inbox, and the others are told who has it.
 
-That makes a simple work queue for separate jobs, such as a list of bugs. To split a single job, [use one session with subagents](../README.md#when-to-use-something-else) instead. Send one message per job to `Codex`, and have each session claim a job with `ack`, do it, and report with `reply`.
+That makes a simple work queue for separate jobs, such as a list of bugs. To split a single job, [use one session with subagents](../README.md#when-it-helps) instead. Send one message per job to `Codex`, and have each session claim a job with `ack`, do it, and report with `reply`.
 
 A session can stop before it finishes. So claim a job for a limited time, a little longer than it should take:
 

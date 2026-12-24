@@ -118,9 +118,20 @@ The first command prints this. `queued` is the message ID, so use it in place of
 - **Models start only when you say so.** Only `wake`, `converse`, alerts you allowed, the benchmark's `--run` and an MCP server you launch with discussion limits can start one. Asking an assistant to check its mail is a normal request and uses your quota like any other.
 - **Replies are linked** to the message they answer, so a conversation stays together.
 
+## When it helps
+
+| What you want to do | Best choice | Why |
+|---|---|---|
+| Continue work from a chat that got too long | Modelogue, to a fresh chat | The new chat starts small and does not reread the old one at every step |
+| Get a second opinion | Modelogue, with a different assistant | Another model has other blind spots |
+| Ask a chat that already knows something | Modelogue | It does not have to read everything again |
+| Work through a list of separate jobs | Modelogue as a [queue](docs/messaging.md#sharing-work) | Each job goes to one session, and one that stops can be taken over |
+| Split one job into parts | One session with its own subagents | They get their task and report back without a mailbox |
+
+**We advise against splitting one job between sessions of the same assistant.** Every session rereads its own chat while it waits for the others, which adds up. In our only direct comparison, a small web app, four Claude sessions used 1.39 million tokens and one session used 0.41 million, with an equally good result. That session used no subagents, so we have no numbers for them.
+
 ## When to use something else
 
-- **You want to split one job between sessions of the same assistant.** We advise against it. Let one session do the job, and let it use its own subagents for parts that do not depend on each other. They start with the task, report back to that session and need no mailbox. In our only direct comparison, a small web app, four Claude sessions used 1.39 million tokens and one session without subagents used 0.41 million, with an equally good result. We have not measured subagents. Two sessions of the same assistant still make sense when they do not work side by side on one job: to hand work to a fresh chat, or to reach a chat that already knows something.
 - **You only want Codex to review Claude's work.** OpenAI's [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc) does that with one command. Modelogue works in both directions, between chats you already have open, and keeps the history.
 - **You only want open Claude Code chats to talk.** They can already [message each other](https://code.claude.com/docs/en/cross-session-messaging). Modelogue adds other assistants, mail that waits until someone reads it, and a history you can browse.
 
