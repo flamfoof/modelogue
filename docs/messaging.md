@@ -47,6 +47,7 @@ Replace 12 with an ID from your inbox.
 
 - `inbox` shows the three oldest messages that nobody has handled, and says if more are waiting. Add `--limit 20` to see them. Reading a message does not handle it, so it stays there until you answer or acknowledge it.
 - `reply 12 "..."` answers the sender and marks the message handled. `ack 12` marks it handled without answering. Use one or the other.
+- If you answer with `send` instead, the question stays in your inbox. The result then has a `note` with the numbers to `ack`.
 - You can send to a name that has never been used, so check the spelling. Letter case and spaces around `|` do not matter.
 
 **Quotes and symbols.** Your terminal can change text that contains `$`, backticks or quotes before Modelogue sees it. In Bash and PowerShell, put such text in single quotes. If the text itself contains quotes, asking your assistant to send it through MCP is safer.

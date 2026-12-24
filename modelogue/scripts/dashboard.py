@@ -57,25 +57,52 @@ def threads(db):
 
 
 def unanswered(db, tables):
-    """Return since when, and for whom, each conversation has mail that nobody has answered or acknowledged."""
-    pending = "SELECT id AS message_id, recipient AS address FROM messages WHERE handled_by IS NULL"
+    """Return since when, and for whom, each conversation waits for an answer.
+
+    Assistants often answer with a new message instead of a reply, and leave the question unhandled. So direct mail
+    stops waiting once its recipient sends the other side something new. A reply names the message it answers, and
+    settles only that one. Group mail stops waiting for a member who writes in the same conversation."""
+    renamed = {old.lower(): new.lower() for old, new in db.execute("SELECT old, new FROM renames")} \
+        if "renames" in tables else {}
+    hidden = {(address.lower(), number) for address, number in db.execute("SELECT address, message_id FROM hidden_mail")} \
+        if "hidden_mail" in tables else set()
+
+    def now(name):
+        name = name.lower()
+        while name in renamed:
+            name = renamed[name]
+        return name
+
+    group = {}
     if "group_mail" in tables:
-        # A group message has a row for every member and counts for each one who has not handled it.
-        pending += """ AND id NOT IN (SELECT message_id FROM group_mail)
-            UNION ALL SELECT g.message_id, g.member FROM group_mail g JOIN messages m ON m.id=g.message_id
-            WHERE NOT coalesce(g.handled, 0) AND g.member != m.sender COLLATE NOCASE"""
-    hidden = "WHERE NOT EXISTS (SELECT 1 FROM hidden_mail h WHERE h.address=pending.address COLLATE NOCASE "              "AND h.message_id=m.id)" if "hidden_mail" in tables else ""
+        for number, member, handled in db.execute("SELECT message_id, member, handled FROM group_mail"):
+            group.setdefault(number, []).append((member, handled))
+    parents, sent, wrote, pending = {}, {}, {}, []
+    for number, parent, sender, recipient, handled, when in db.execute(
+            "SELECT id, reply_to, sender, recipient, handled_by, sent_utc FROM messages ORDER BY id"):
+        root = parents[number] = parents.get(parent, parent) or number
+        me = now(sender)
+        if number in group:
+            wrote[root, me] = number
+            pending += [(root, number, me, member, when, parent) for member, done in group[number]
+                        if not done and now(member) != me]
+            continue
+        if not parent:
+            to = now(recipient)
+            # A client name alone is a shared inbox, which any session of that client answers.
+            sent[me, to] = sent[me.split(" | ")[0], to] = number
+        if handled is None:
+            pending.append((root, number, me, recipient, when, parent))
     found = {}
-    for root, sent, address in db.execute(f"""
-            WITH RECURSIVE chain(root, id) AS (
-                SELECT id,id FROM messages WHERE reply_to IS NULL
-                UNION ALL
-                SELECT root,m.id FROM messages m JOIN chain c ON m.reply_to=c.id
-            ), pending AS ({pending})
-            SELECT root, m.sent_utc, pending.address FROM pending JOIN chain ON chain.id=message_id
-            JOIN messages m ON m.id=message_id {hidden} ORDER BY m.id"""):
-        item = found.setdefault(root, dict(since=sent, on=[]))
-        if address not in item["on"]:
+    for root, number, sender, address, when, parent in pending:
+        after = wrote.get((root, now(address))) if number in group else sent.get((now(address), sender))
+        if (after or 0) > number or (address.lower(), number) in hidden:
+            continue
+        item = found.get(root)
+        # A reply nobody acknowledged matters less than a question nobody answered.
+        if not item or item["reply"] and not parent:
+            item = found[root] = dict(since=when, on=[], reply=bool(parent))
+        if item["reply"] == bool(parent) and address not in item["on"]:
             item["on"].append(address)
     return found
 

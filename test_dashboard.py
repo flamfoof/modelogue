@@ -85,14 +85,15 @@ class DashboardTest(unittest.TestCase):
     def test_waiting_names_who_has_not_answered(self):
         self.interleave()
         waiting = lambda: {t["id"]: t["waiting"] for t in dashboard.threads(self.db)}
-        self.assertEqual(waiting()[1], {"since": sent(1), "on": [B, A]})
+        # B started conversation 2 after #1, so only replies are left in conversation 1.
+        self.assertEqual(waiting()[1], {"since": sent(3), "on": [A, B], "reply": True})
         pending = lambda: {t["id"]: t["pending"] for t in dashboard.threads(self.db)}[1]
         before = pending()
         self.db.execute("UPDATE messages SET handled_by='x' WHERE id=6")
         self.assertEqual(pending(), before - 1)
         self.db.execute("UPDATE messages SET handled_by=NULL WHERE id=6")
         self.db.execute("UPDATE messages SET handled_by='x' WHERE id IN (1, 3, 4)")
-        self.assertEqual(waiting()[1], {"since": sent(6), "on": [B]})
+        self.assertEqual(waiting()[1], {"since": sent(6), "on": [B], "reply": True})
         self.db.execute("UPDATE messages SET handled_by='x'")
         self.assertEqual(waiting(), {1: None, 2: None})
         group = board.run(self.db, Namespace(action="send", me=A, to=B, cc=["Gemini | c"], body="all", new=False))
@@ -102,6 +103,45 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(waiting()[root]["on"], ["Gemini | c"])
         self.db.execute("INSERT INTO hidden_mail VALUES ('gemini | c', ?, ?)", (root, root))
         self.assertIsNone(waiting()[root])
+
+    def test_waiting_ends_when_the_recipient_writes_back(self):
+        waiting = lambda: [t["id"] for t in dashboard.threads(self.db) if t["waiting"]]
+        send = lambda me, to, body="x": board.run(self.db, Namespace(action="send", me=me, to=to, body=body, new=False))["queued"]
+        reply = lambda me, number: board.run(self.db, Namespace(action="reply", me=me, id=number, body="x", new=False))
+        skipped, answered = send(A, B), send(A, B)
+        other = send(A, "Codex | other")
+        # A reply names what it answers, so the first question still waits. The reply itself waits for A.
+        reply(B, answered)
+        self.assertEqual(waiting(), [answered, other, skipped])
+        self.assertEqual([t["waiting"]["reply"] for t in dashboard.threads(self.db)], [True, False, False])
+        back = send(B, A)
+        self.assertEqual(waiting(), [back, answered, other])
+        # Any session of a client can answer mail to its shared inbox.
+        shared = send(A, "Codex")
+        self.assertIn(shared, waiting())
+        send("Codex | other", A)
+        self.assertNotIn(shared, waiting())
+        self.assertNotIn(other, waiting())
+
+    def test_waiting_follows_renames(self):
+        waiting = lambda: [t["id"] for t in dashboard.threads(self.db) if t["waiting"]]
+        send = lambda me, to: board.run(self.db, Namespace(action="send", me=me, to=to, body="x", new=False))["queued"]
+        first = send(A, B)
+        board.run(self.db, Namespace(action="rename", me=A, new_name="Claude | new", new=False))
+        board.run(self.db, Namespace(action="rename", me=B, new_name="Codex | new", new=False))
+        self.assertEqual(waiting(), [first])
+        last = send("Codex | new", "Claude | new")
+        self.assertEqual(waiting(), [last])
+
+    def test_group_mail_waits_until_a_member_writes_in_the_thread(self):
+        on = lambda: next(t["waiting"] for t in dashboard.threads(self.db) if t["id"] == root)["on"]
+        third = "Gemini | c"
+        root = board.run(self.db, Namespace(action="send", me=A, to=B, cc=[third], body="all", new=False))["queued"]
+        board.run(self.db, Namespace(action="send", me=B, to=A, body="elsewhere", new=False))
+        self.assertEqual(on(), [B, third])
+        extra = board.run(self.db, Namespace(action="reply", me=A, id=root, body="more", new=False))["queued"]
+        board.run(self.db, Namespace(action="reply", me=B, id=extra, body="answer", new=False))
+        self.assertEqual(on(), [third])
 
     def test_message_fields(self):
         self.interleave()

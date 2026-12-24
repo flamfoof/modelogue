@@ -160,6 +160,21 @@ def likely_typo(db, me, names):
     return None
 
 
+def unanswered(db, me, peer, sent):
+    """Mention mail from this peer that a new message may answer. Mail before the previous message was mentioned then."""
+    mine, theirs = names(db, me), names(db, peer)
+    before = db.execute(f"""SELECT max(id) FROM messages WHERE id < ? AND reply_to IS NULL
+        AND {among('sender', mine)} AND {among('recipient', theirs)}""", (sent, *mine, *theirs)).fetchone()[0] or 0
+    rows = [row[0] for row in db.execute(f"""SELECT id FROM messages WHERE id > ? AND id < ? AND handled_by IS NULL
+        AND recipient = ? AND {among('sender', theirs)}
+        AND id NOT IN (SELECT message_id FROM hidden_mail WHERE address = ?) ORDER BY id""",
+        (before, sent, me, *theirs, me))]
+    if not rows:
+        return None
+    listed = ", ".join(f"#{number}" for number in rows[-3:]) + (f" and {len(rows) - 3} more" if len(rows) > 3 else "")
+    return f"You have unhandled mail from {peer}: {listed}. Run ack for what this message answers. Next time use reply."
+
+
 def directory(db):
     rows = db.execute("""
         WITH names(address) AS (

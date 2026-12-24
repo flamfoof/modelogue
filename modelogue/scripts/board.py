@@ -276,6 +276,8 @@ def perform(db, args):
             note = mailboxes.likely_typo(db, args.me, [args.to, *(getattr(args, "cc", None) or [])])
             if wanted != args.to:
                 note = f"{wanted} is now {args.to}. Use the new name."
+            if not getattr(args, "cc", None) and args.to != args.me:
+                note = " ".join(filter(None, (note, mailboxes.unanswered(db, args.me, args.to, result["queued"]))))
             result.update(note and {"note": note} or {})
     if args.action in ("send", "reply"):
         for who in result["to"] if "thread" in result else [args.to]:

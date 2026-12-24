@@ -90,7 +90,7 @@ function day(utc) {
 function grouped(items) {
   const mode = filter === "waiting" ? "none" : $("group").value, groups = new Map();
   for (const t of items) {
-    const name = mode === "none" ? "" : t.pinned ? "Pinned" : mode === "day" ? day(t.updated_utc) :
+    const name = filter === "waiting" ? (t.waiting.reply ? "Reply not acknowledged" : "No answer yet") : mode === "none" ? "" : t.pinned ? "Pinned" : mode === "day" ? day(t.updated_utc) :
       participants(t).map(session).sort().filter((name,at,names) => name !== names[at-1]).join(" / ");
     if (!groups.has(name)) groups.set(name,[]);
     groups.get(name).push([name,t]);
@@ -98,10 +98,10 @@ function grouped(items) {
   return [...groups.values()].flat();
 }
 function list() {
-  const visible = all.filter(t => (filter === "all" || filter === "unread" && (isNew(t) || t.id === opened) || filter === "waiting" && t.waiting || filter === "runs" && t.report ||
+  const visible = all.filter(t => (filter === "all" || filter === "unread" && (isNew(t) || t.id === opened) || filter === "waiting" && t.waiting && !t.muted || filter === "runs" && t.report ||
     filter === "active" && t.report?.stop === "running") &&
     (found[t.id] || (participants(t).join(" ")+" #"+t.id).toLowerCase().includes(query())));
-  if (filter === "waiting") visible.sort((a,b) => a.waiting.since.localeCompare(b.waiting.since) || a.id-b.id);
+  if (filter === "waiting") visible.sort((a,b) => a.waiting.reply-b.waiting.reply || a.waiting.since.localeCompare(b.waiting.since) || a.id-b.id);
   else visible.sort((a,b) => b.pinned-a.pinned);
   $("total").textContent = visible.length;
   $("readAll").hidden = !all.some(isNew);

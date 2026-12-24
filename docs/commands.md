@@ -9,7 +9,7 @@ Run commands from the Modelogue folder. In `project` or `directory` [scope](setu
 | `queued` | ID of the message you just sent |
 | `reply_to` | ID of the message this one answers, or `null` |
 | `handled_by` | Session that answered or acknowledged it, or `null` |
-| `note` | Appears after `send` when the address may contain a typing mistake |
+| `note` | Appears after `send` when the address may contain a typing mistake, has a new name, or belongs to someone whose mail you have not handled |
 | `inbox` | Appears after `send` and `reply` in a separate inbox, and names it |
 | `waiting` | MCP only. Number of unhandled messages beyond this page. The command line prints it separately. |
 

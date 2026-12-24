@@ -80,6 +80,19 @@ class AdapterTest(Disposable):
             self.assertNotIn("note", sender.send(name, "hi"))
         self.assertIn("note", sender.send("Codex | reveiw", "hi", copies=["Gemini | c"]))
 
+    def test_send_mentions_mail_it_may_answer(self):
+        lead, seat = Adapter("Claude | lead", self.folder), Adapter("Codex | seat", self.folder)
+        numbers = [lead.send("Codex | seat", f"question {n}")["queued"] for n in range(5)]
+        self.assertNotIn("note", seat.send("Claude | other", "unrelated"))
+        seat.ack(numbers[4])
+        note = seat.send("Claude | lead", "answer")["note"]
+        self.assertIn("#2, #3, #4 and 1 more", note)
+        self.assertIn("ack", note)
+        # Once is enough.
+        self.assertNotIn("note", seat.send("Claude | lead", "more"))
+        lead.send("Codex | seat", "another")
+        self.assertIn("#9", seat.send("Claude | lead", "answer again")["note"])
+
     def test_shared_claims_have_one_winner(self):
         mid = self.open(A).send("Claude", "Anyone?")["queued"]
         self.open(B).ack(mid)
