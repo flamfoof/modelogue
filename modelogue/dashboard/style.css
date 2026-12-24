@@ -57,7 +57,7 @@ small,footer,.meta,.sub{font-size:12px;color:var(--muted)}
 .pill.budget,.pill.turn_limit,.pill.usage_limit{color:var(--amber);background:var(--amber-bg)}
 .pill:before{width:6px;height:6px}
 #heading{border-bottom:1px solid var(--line);padding:24px 27px}
-#heading .row,footer,.spread{justify-content:space-between}
+footer,.spread{justify-content:space-between}
 h1{font-size:clamp(20px,1.75vw,28px);letter-spacing:-.8px;line-height:1.27;margin-top:9px;font-weight:650;overflow-wrap:anywhere}
 #heading .sub{margin-top:7px;overflow-wrap:anywhere}
 #scroll{padding:0 27px}
@@ -102,6 +102,15 @@ footer{font-size:11px;padding:14px 24px;border-top:1px solid var(--line)}
 .thread .preview{color:var(--prose)}
 .preview b{font-weight:600}
 .thread .match{white-space:normal;color:var(--prose);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#heading .eyebrow{margin-right:auto}
+.action{border:1px solid var(--line);border-radius:8px;padding:3px 10px;font-size:12px;font-weight:600;color:var(--muted)}
+.thread .mark{margin-left:auto;font-size:11px;color:var(--muted)}
+.thread .mark+.pill{margin-left:0}
+.muted{opacity:.6}
+#quiet .slash{display:none}
+#quiet[aria-pressed=true]{color:var(--amber)}
+#quiet[aria-pressed=true] .slash{display:block}
+#inboxes{white-space:nowrap}
 .fresh{display:flex;align-items:center;gap:12px;color:var(--blue);font-size:12px;font-weight:650;padding-top:14px}
 .fresh:before,.fresh:after{content:"";flex:1;border-top:1px solid var(--blue)}
 mark{color:var(--text);background:var(--mark);border-radius:3px}

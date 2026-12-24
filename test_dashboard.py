@@ -219,6 +219,29 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual(unread(), {1: False, 2: False})
             self.assertEqual(self.db.execute("SELECT count(*) FROM messages WHERE handled_by IS NULL").fetchone()[0], 7)
 
+    def test_pinned_and_muted(self):
+        self.interleave()
+        with tempfile.TemporaryDirectory() as folder:
+            notes = Path(folder) / "dashboard.json"
+            get, post = self.serve(notes)
+            first = get("threads")["version"]
+            flag = lambda root, kind, on=True: post("flag", {"id": root, "kind": kind, "on": on})
+            self.assertEqual((flag(2, "pinned"), flag(1, "muted")), (204, 204))
+            self.assertNotEqual(get("threads?since=" + str(first)), 204)
+            get, post = self.serve(notes)
+            marks = lambda: {t["id"]: (t["pinned"], t["muted"]) for t in get("threads")["threads"]}
+            self.assertEqual(marks(), {1: (False, True), 2: (True, False)})
+            flag(2, "pinned", False)
+            self.assertEqual(marks()[2], (False, False))
+            saved = dashboard.Notes(notes)
+            items = dashboard.threads(self.db)
+            self.assertEqual([dashboard.fresh(item, {}, saved.flagged("muted", None)) for item in items], [False, True])
+            self.assertEqual(flag(None, "muted"), 204)
+            self.assertEqual(saved.quiet(), {""})
+            for bad in ({"id": None, "kind": "pinned", "on": True}, {"id": 1, "kind": "seen", "on": True},
+                        {"id": True, "kind": "muted", "on": True}, {"id": 1, "kind": "muted", "on": 1}, {"id": 1}):
+                self.assertEqual(post("flag", bad), 400, bad)
+
     def test_dark_unless_the_reader_chose_light(self):
         with tempfile.TemporaryDirectory() as folder:
             notes = Path(folder) / "dashboard.json"

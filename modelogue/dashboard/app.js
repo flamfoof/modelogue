@@ -79,20 +79,24 @@ function highlight(node) {
 }
 // Leave out the marks of code and emphasis in the one-line preview.
 const plain = text => text.replace(/```\w*|[`*]{1,3}/g,"");
+// Muted conversations stay in the list but never ask for attention.
+const isNew = t => t.unread && !t.muted;
 function list() {
-  const visible = all.filter(t => (filter === "all" || filter === "unread" && (t.unread || t.id === opened) || filter === "waiting" && t.waiting || filter === "runs" && t.report ||
+  const visible = all.filter(t => (filter === "all" || filter === "unread" && (isNew(t) || t.id === opened) || filter === "waiting" && t.waiting || filter === "runs" && t.report ||
     filter === "active" && t.report?.stop === "running") &&
     (found[t.id] || (participants(t).join(" ")+" #"+t.id).toLowerCase().includes(query())));
   if (filter === "waiting") visible.sort((a,b) => a.waiting.since.localeCompare(b.waiting.since) || a.id-b.id);
+  else visible.sort((a,b) => b.pinned-a.pinned);
   $("total").textContent = visible.length;
-  $("readAll").hidden = !all.some(t => t.unread);
+  $("readAll").hidden = !all.some(isNew);
   $("list").replaceChildren();
   if (!visible.length) $("list").append(el("p","empty","No matching conversations"));
   for (const t of visible) {
-    const b = el("button",t.unread ? "thread unread" : "thread");
+    const b = el("button","thread"+(isNew(t) ? " unread" : "")+(t.muted ? " muted" : ""));
     b.setAttribute("aria-current", t.id === current?.id);
     b.title = participants(t).join(" / ");
-    const line = row(envelope(t.unread),el("strong","",title(t)));
+    const line = row(envelope(isNew(t)),el("strong","",title(t)));
+    if (t.pinned || t.muted) line.append(el("span","mark",[t.pinned && "Pinned",t.muted && "Muted"].filter(Boolean).join(" · ")));
     const detail = row(stamp(t.updated_utc),el("span","","#"+t.id+" · "+t.count+" msg"));
     detail.classList.add("meta");
     if (t.report) line.append(badge(t));
@@ -171,9 +175,23 @@ function stats(report) {
   limits.append(el("p","note",fmt(report.budget-report.tokens)+" message tokens remaining"));
   $("stats").append(limits);
 }
+async function flag(id, kind, on) {
+  try {
+    await get("flag",{id,kind,on});
+    await refresh();
+    places();
+  } catch { online(false); }
+}
+function toggle(t, kind, names) {
+  const b = el("button","action",names[+t[kind]]);
+  b.onclick = () => flag(t.id,kind,!t[kind]);
+  return b;
+}
 function draw() {
   const t = current;
-  $("heading").replaceChildren(row(el("span","eyebrow","Conversation #"+t.id),badge(t)),
+  const top = row(el("span","eyebrow","Conversation #"+t.id),badge(t),
+    toggle(t,"pinned",["Pin","Unpin"]),toggle(t,"muted",["Mute","Unmute"]));
+  $("heading").replaceChildren(top,
     el("h1","",title(t)),el("p","sub",participants(t).join("  /  ")));
   $("messages").replaceChildren();
   for (const msg of page) {
@@ -303,6 +321,11 @@ async function places() {
     const elsewhere = items.filter(item => item.unread && item.id !== (chosen || items.find(i => i.open)?.id)).length;
     select.title = elsewhere ? elsewhere+" other "+(elsewhere === 1 ? "inbox has" : "inboxes have")+" unread messages" : "";
     select.classList.toggle("unread",elsewhere > 0);
+    const here = items.find(item => chosen ? item.id === chosen : item.open);
+    $("quiet").hidden = !here;
+    $("quiet").setAttribute("aria-pressed",!!here?.quiet);
+    $("quiet").title = here?.quiet ? "Unmute this inbox" : "Mute this inbox";
+    $("quiet").setAttribute("aria-label",$("quiet").title);
     // Rebuilding the list would close it while the reader is choosing.
     const state = JSON.stringify(items)+new Date().toDateString();
     if (state === shownPlaces || shownPlaces && document.activeElement === select) return;
@@ -311,7 +334,7 @@ async function places() {
       const shared = items.filter(other => other.name === item.name).length > 1;
       const option = el("option","",(item.unread ? "✉ " : "")+(shared ? item.detail : item.name)+
         (item.scope === "global" ? "" : " · "+item.scope)+(item.updated_utc ? " · "+when(item.updated_utc) : "")+
-        (item.unread ? " · "+fmt(item.unread)+" unread" : ""));
+        (item.quiet ? " · muted" : item.unread ? " · "+fmt(item.unread)+" unread" : ""));
       option.value = item.id;
       option.title = item.detail;
       option.selected = chosen ? item.id === chosen : item.open;
@@ -321,6 +344,7 @@ async function places() {
   } catch { online(false); }
 }
 $("place").onchange = () => {
+  places();
   request++;
   // Clear at once, so a slow or failed request never shows one inbox under another's name.
   current = opened = undefined;
@@ -413,6 +437,7 @@ $("colors").onchange = async () => {
   }
 };
 themes();
+$("quiet").onclick = () => flag(null,"muted",$("quiet").getAttribute("aria-pressed") !== "true");
 $("readAll").onclick = () => look(all);
 // Reading the conversation shown at the start counts once the reader uses it.
 $("thread").onpointerdown = () => { opened = current?.id; seen(); };

@@ -177,6 +177,37 @@ class Notes:
         marks = places.get(place or "") if isinstance(places, dict) else None
         return {root: last for root, last in marks.items() if type(last) is int} if isinstance(marks, dict) else {}
 
+    def flagged(self, kind, place):
+        """Return the pinned or muted conversations of an inbox."""
+        places = self.load().get(kind)
+        marked = places.get(place or "") if isinstance(places, dict) else None
+        return {root for root in marked if type(root) is int} if isinstance(marked, list) else set()
+
+    def quiet(self):
+        """Return the muted inboxes."""
+        places = self.load().get("quiet")
+        return {name for name in places if isinstance(name, str)} if isinstance(places, list) else set()
+
+    def flag(self, place, change):
+        """Pin or mute one conversation, or mute the whole inbox when no conversation is named."""
+        if not isinstance(change, dict) or set(change) != {"id", "kind", "on"} or type(change["on"]) is not bool:
+            raise ValueError("Expected id, kind and on")
+        root, kind = change["id"], change["kind"]
+        if root is None and kind == "muted":
+            marked, entry = self.quiet(), place or ""
+        elif type(root) is int and kind in ("pinned", "muted"):
+            marked, entry = self.flagged(kind, place), root
+        else:
+            raise ValueError("Unknown mark")
+        (marked.add if change["on"] else marked.discard)(entry)
+        if root is None:
+            self.data["quiet"] = sorted(marked)
+        else:
+            if not isinstance(self.data.get(kind), dict):
+                self.data[kind] = {}
+            self.data[kind][place or ""] = sorted(marked)
+        self.save()
+
     def look(self, place, marks):
         if not isinstance(marks, dict) or not all(
                 root.isdecimal() and type(last) is int and last >= 0 for root, last in marks.items()):
@@ -189,15 +220,20 @@ class Notes:
         self.save()
 
 
-def activity(folder, seen):
+def fresh(item, seen, muted):
+    return item["last_id"] > seen.get(str(item["id"]), 0) and item["id"] not in muted
+
+
+def activity(folder, seen, muted=(), quiet=False):
     """Return when an inbox last received mail and how many conversations have unseen messages."""
     try:
         with closing(connect(folder)) as db:
             items = threads(db)
     except (sqlite3.Error, ValueError):
-        return dict(updated_utc=None, unread=0)
+        return dict(updated_utc=None, unread=0, quiet=quiet)
     return dict(updated_utc=items[0]["updated_utc"] if items else None,
-                unread=sum(item["last_id"] > seen.get(str(item["id"]), 0) for item in items))
+                quiet=quiet,
+                unread=0 if quiet else sum(fresh(item, seen, muted) for item in items))
 
 
 def boards(start=None):
@@ -255,7 +291,7 @@ def dashboard(db, opened=None, notes=None):
             sent = self.rfile.read(size) if 0 < size <= 1_000_000 else b""
             # Browsers always send Origin with a POST, so another site cannot use a leaked address.
             if (not self.allowed(url) or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
-                    or route not in ("seen", "theme", "colors")):
+                    or route not in ("seen", "flag", "theme", "colors")):
                 self.send_error(404)
                 return
             try:
@@ -269,7 +305,7 @@ def dashboard(db, opened=None, notes=None):
                         name = parse_qs(url.query).get("place", [opened])[0]
                         if name != opened and name not in {item.folder.name for item in scopes.everywhere()}:
                             raise ValueError("Unknown inbox")
-                        notes.look(name, body)
+                        (notes.flag if route == "flag" else notes.look)(name, body)
             except (KeyError, ValueError):
                 self.send_error(400)
                 return
@@ -312,14 +348,17 @@ def dashboard(db, opened=None, notes=None):
                             ready = db.execute("SELECT 1 FROM sqlite_master WHERE name='hidden_mail'").fetchone()
                             payload = mailboxes.directory(db) if ready else []
                         elif route == "places":
+                            quiet = notes.quiet()
                             payload = [dict(id=key, name=item.name, scope=item.scope, detail=item.detail,
-                                            open=key == opened, **activity(item.folder, notes.seen(key)))
+                                            open=key == opened, **activity(item.folder, notes.seen(key), notes.flagged("muted", key),
+                                                       key in quiet))
                                        for key, item in places.items()]
                             payload.sort(key=lambda item: item["updated_utc"] or "", reverse=True)
                         elif route == "threads":
                             # Running status also expires by time, without a SQLite write.
                             seen = notes.seen(name)
-                            version += f"-{hash(frozenset(seen.items()))}"
+                            pinned, muted = notes.flagged("pinned", name), notes.flagged("muted", name)
+                            version += f"-{hash((frozenset(seen.items()), frozenset(pinned), frozenset(muted)))}"
                             if params.get("since") == [version]:
                                 self.send_response(204)
                                 self.end_headers()
@@ -330,6 +369,7 @@ def dashboard(db, opened=None, notes=None):
                             for item in items:
                                 item["seen"] = seen.get(str(item["id"]), 0)
                                 item["unread"] = item["last_id"] > item["seen"]
+                                item["pinned"], item["muted"] = item["id"] in pinned, item["id"] in muted
                             payload = dict(version=version, threads=items)
                         elif route == "search":
                             payload = search(db, params.get("q", [""])[0])
