@@ -8,7 +8,7 @@ const participants = t => t.members || [t.sender, t.recipient];
 const title = t => participants(t).map(agent).join(t.members ? " · " : " ↔ ");
 const labels = {agreed:"Agreed", running:"Running", budget:"Message limit", turn_limit:"Turn limit",
   agent_budget:"Agent limit", usage_limit:"Usage limit", interrupted:"Interrupted", error:"Error", manual:"Messages"};
-let all = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0;
+let all = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0, found = {}, searches = 0;
 
 const ENVELOPES = {unread:"M3 6h18v13H3zM3 7l9 7 9-7", read:"M3 10l9-6 9 6v10H3zM3 10l9 6 9-6"};
 
@@ -52,11 +52,30 @@ function badge(t) {
   const status = t.report?.stop || "manual";
   return el("span","pill "+status,labels[status] || status);
 }
+const query = () => $("search").value.toLowerCase().trim();
+// Only text is changed, so nothing in a message can become part of the page.
+function highlight(node) {
+  const wanted = query();
+  if (wanted.length < 2) return node;
+  const pattern = RegExp(wanted.replace(/[\\^$.*+?()[\]{}|/]/g,"\\$&"),"iu");
+  const walker = document.createTreeWalker(node,NodeFilter.SHOW_TEXT), texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  for (let text of texts) {
+    let hit;
+    while ((hit = pattern.exec(text.data))) {
+      const match = text.splitText(hit.index);
+      text = match.splitText(hit[0].length);
+      const mark = el("mark");
+      match.replaceWith(mark);
+      mark.append(match);
+    }
+  }
+  return node;
+}
 function list() {
-  const query = $("search").value.toLowerCase().trim();
   const visible = all.filter(t => (filter === "all" || filter === "unread" && (t.unread || t.id === opened) || filter === "runs" && t.report ||
     filter === "active" && t.report?.stop === "running") &&
-    (participants(t).join(" ")+" #"+t.id).toLowerCase().includes(query));
+    (found[t.id] || (participants(t).join(" ")+" #"+t.id).toLowerCase().includes(query())));
   $("total").textContent = visible.length;
   $("readAll").hidden = !all.some(t => t.unread);
   $("list").replaceChildren();
@@ -70,9 +89,11 @@ function list() {
     detail.classList.add("meta");
     if (t.report) detail.append(badge(t));
     b.append(line,el("small","",participants(t).map(session).join(" / ")),stamp(t.updated_utc),detail);
+    const match = found[t.id];
+    if (match) detail.before(highlight(el("small","match",match.text)));
     b.onclick = () => {
       opened = t.id;
-      selectThread(t);
+      selectThread(t,false,match?.id);
     };
     $("list").append(b);
   }
@@ -136,6 +157,7 @@ function draw() {
   $("messages").replaceChildren();
   for (const msg of page) {
     const article = el("article"), body = el("div");
+    article.id = "m"+msg.id;
     const who = agent(msg.sender), type = who.toLowerCase();
     const turn = t.report?.turns.find(x=>x.message_id===msg.id);
     const meta = ["#"+msg.id];
@@ -148,7 +170,7 @@ function draw() {
     }
     if (!t.members && !msg.handled_by) meta.push("Pending");
     body.append(row(el("b","",who),el("small","",session(msg.sender)),stamp(msg.sent_utc)),
-      el("p","",msg.body),el("div","meta",meta.join("  ·  ")));
+      highlight(el("p","",msg.body)),el("div","meta",meta.join("  ·  ")));
     article.append(el("div","avatar "+(type==="codex" || type==="claude" ? type : ""),who.slice(0,2).toUpperCase()),body);
     $("messages").append(article);
   }
@@ -181,10 +203,10 @@ async function look(items) {
 function seen() {
   if (current && current.id === opened && document.hasFocus()) look([current]);
 }
-async function selectThread(t, older=false) {
+async function selectThread(t, older=false, from) {
   const id = ++request;
   try {
-    const next = await get("messages?root="+t.id+(older ? "&before="+page[0].id : ""));
+    const next = await get("messages?root="+t.id+(older ? "&before="+page[0].id : from ? "&from="+from : ""));
     if (id !== request) return;
     const scroll = $("scroll"), offset = scroll.scrollHeight - scroll.scrollTop;
     current = t;
@@ -192,6 +214,7 @@ async function selectThread(t, older=false) {
     list();
     draw();
     scroll.scrollTop = older ? scroll.scrollHeight-offset : 0;
+    if (from) $("m"+from)?.scrollIntoView();
     online(true);
     seen();
   } catch { online(false); version = ""; }
@@ -269,12 +292,29 @@ $("place").onchange = () => {
   all = [];
   page = [];
   version = "";
+  found = {};
+  search();
   list();
   for (const id of ["heading","stats","messages","shown"]) $(id).replaceChildren();
   $("older").hidden = true;
   refresh(true);
 };
-$("search").oninput = list;
+let typing;
+async function search() {
+  const id = ++searches, text = query();
+  let next = {};
+  if (text.length > 1) {
+    try { next = await get("search?q="+encodeURIComponent(text)); } catch { online(false); }
+  }
+  if (id !== searches) return;
+  found = next;
+  list();
+  if (current) draw();
+}
+$("search").oninput = () => {
+  clearTimeout(typing);
+  typing = setTimeout(search,200);
+};
 $("filters").onclick = e => {
   if (!e.target.dataset.filter) return;
   filter = e.target.dataset.filter;

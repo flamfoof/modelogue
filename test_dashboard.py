@@ -79,6 +79,26 @@ class DashboardTest(unittest.TestCase):
         self.interleave()
         self.assertEqual(dashboard.messages(self.db, 99), [])
 
+    def test_page_from_a_message(self):
+        self.interleave()
+        page = lambda **options: [m["id"] for m in dashboard.messages(self.db, 1, limit=1, **options)]
+        self.assertEqual(page(), [6])
+        self.assertEqual(page(start=3), [3, 4, 6])
+        self.assertEqual(page(start=99), [6])
+
+    def test_search_finds_message_text(self):
+        self.interleave()
+        self.db.execute("UPDATE messages SET body=? WHERE id IN (3, 6)", ("x" * 40 + "\n100% ÉTÉ <b>",))
+        found = dashboard.search(self.db, " 100% été ")
+        self.assertEqual(list(found), [1])
+        self.assertEqual(found[1]["id"], 6)  # The newest match in a conversation.
+        self.assertTrue(found[1]["text"].startswith("…x"))
+        self.assertTrue(found[1]["text"].endswith("x 100% ÉTÉ <b>"))
+        self.assertEqual(set(dashboard.search(self.db, "body")), {1, 2})
+        self.assertEqual(list(dashboard.search(self.db, "%")), [1])  # Not a wildcard.
+        self.assertEqual(dashboard.search(self.db, " "), {})
+        self.assertEqual(dashboard.search(sqlite3.connect(":memory:"), "x"), {})
+
     def test_reports(self):
         self.interleave()
         self.db.execute("""CREATE TABLE conversation_runs (

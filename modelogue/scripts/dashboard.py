@@ -48,7 +48,30 @@ def threads(db):
     return items
 
 
-def messages(db, root, before=None, limit=100):
+def search(db, text, limit=500):
+    """Return the newest matching message of each conversation, with the words around the match."""
+    if not text.strip() or not db.execute("SELECT 1 FROM sqlite_master WHERE name='messages'").fetchone():
+        return {}
+    # A plain scan ignores letter case in every language, which LIKE does not.
+    wanted, found = text.strip().casefold(), {}
+    parents = dict(db.execute("SELECT id, reply_to FROM messages"))
+    for number, body in db.execute("SELECT id, body FROM messages ORDER BY id DESC"):
+        at = body.casefold().find(wanted)
+        if at < 0:
+            continue
+        root = number
+        while parents.get(root):
+            root = parents[root]
+        if root not in found:
+            start = max(0, at - 30)
+            found[root] = dict(id=number, text=("…" if start else "") + " ".join(body[start:at + 120].split()))
+            if len(found) == limit:
+                break
+    return found
+
+
+def messages(db, root, before=None, limit=100, start=None):
+    """Return a page of a conversation. With start, include everything from that message on."""
     rows = db.execute("""
         WITH RECURSIVE chain(id) AS (
             SELECT id FROM messages WHERE id=? AND reply_to IS NULL
@@ -56,8 +79,9 @@ def messages(db, root, before=None, limit=100):
             SELECT m.id FROM messages m JOIN chain c ON m.reply_to=c.id
         )
         SELECT * FROM messages WHERE id IN (
-            SELECT id FROM chain WHERE (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?
-        ) ORDER BY id""", (root, before, before, limit))
+            SELECT id FROM chain WHERE (? IS NULL OR id < ?) ORDER BY id DESC
+            LIMIT max(?, (SELECT min(count(*), 500) FROM chain WHERE id >= ?))
+        ) ORDER BY id""", (root, before, before, limit, start))
     return [dict(row) for row in rows]
 
 
@@ -239,7 +263,7 @@ def dashboard(db, opened=None, notes=None):
             elif route == "themes":
                 with lock:
                     data = json.dumps(dict(names=sorted(posh.available(), key=str.lower), chosen=notes.colors())).encode()
-            elif route in ("threads", "messages", "inboxes", "places"):
+            elif route in ("threads", "messages", "inboxes", "places", "search"):
                 params = parse_qs(url.query)
                 try:
                     with lock:
@@ -271,9 +295,12 @@ def dashboard(db, opened=None, notes=None):
                             for item in items:
                                 item["unread"] = item["last_id"] > seen.get(str(item["id"]), 0)
                             payload = dict(version=version, threads=items)
+                        elif route == "search":
+                            payload = search(db, params.get("q", [""])[0])
                         else:
                             before = int(params["before"][0]) if "before" in params else None
-                            payload = messages(db, int(params["root"][0]), before, 3)
+                            start = int(params["from"][0]) if "from" in params else None
+                            payload = messages(db, int(params["root"][0]), before, 3, start)
                     data = json.dumps(payload).encode()
                 except (KeyError, ValueError, OverflowError):
                     self.send_error(400)
