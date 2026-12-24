@@ -265,6 +265,8 @@ $("inboxes").onclick = async () => {
 async function places() {
   try {
     const items = await get("places"), select = $("place"), chosen = select.value;
+    const total = items.reduce((sum,item) => sum+item.unread,0);
+    document.title = (total ? "("+(total > 99 ? "99+" : total)+") " : "")+"Modelogue · Conversations";
     const elsewhere = items.filter(item => item.unread && item.id !== (chosen || items.find(i => i.open)?.id)).length;
     select.title = elsewhere ? elsewhere+" other "+(elsewhere === 1 ? "inbox has" : "inboxes have")+" unread messages" : "";
     select.classList.toggle("unread",elsewhere > 0);
@@ -385,4 +387,5 @@ $("older").onclick = () => selectThread(current,true);
 $("refresh").onclick = () => places().then(() => refresh(true));
 places().then(() => refresh());
 setInterval(() => { if (!document.hidden) refresh(); },3000);
-setInterval(() => { if (!document.hidden) places(); },15000);
+// This also runs in a hidden tab, so its title shows new mail. Browsers slow it down there.
+setInterval(places,15000);
