@@ -155,6 +155,7 @@ Show or change the model settings for discussions.
 |---|---|
 | `--from ADDRESS` | Only mail from this session. Required. |
 | `--wait SECONDS` | Wait up to 1–86400 seconds. Required. |
+| `--reply` | [Send the command's output back](messaging.md#send-the-answer-back) as the answer |
 | `--keep [HOURS]` | [Continue one Claude Code chat](messaging.md#keep-one-chat-between-messages) until it has been idle this long. Default 24 hours. |
 
 ## Dashboard

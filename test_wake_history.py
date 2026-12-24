@@ -128,6 +128,7 @@ with open(os.environ["CALLS"], "a", encoding="utf-8") as log:
     log.write(json.dumps([sys.argv[1:], json.loads(sys.stdin.buffer.read())]) + "\\n")
 if os.environ.get("ANSWER"):
     subprocess.run([sys.executable, *json.loads(os.environ["ANSWER"])], check=True, stdout=subprocess.DEVNULL)
+print(os.environ.get("SAYS", ""))
 sys.exit(int(os.environ.get("CLIENT_EXIT", "0")))
 """
 
@@ -285,6 +286,65 @@ class KeepTest(unittest.TestCase):
                 PRIMARY KEY (address, peer))""")
         chat = self.deliver("two")[1]
         self.assertEqual(self.deliver("three")[1], chat)
+
+    def reply(self, *command, code=0, **settings):
+        return self.board("Claude | seat", "wake", "--from", "Claude | lead", "--wait", "1", *command, "--",
+                          str(self.client), "-p", "hi", code=code, **settings)
+
+    def calls(self):
+        path = self.root / "calls"
+        return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
+
+    def test_reply_posts_the_output_once(self):
+        self.board("Claude | lead", "send", "Claude | seat", "question")
+        self.assertIn("It works.", self.reply("--reply", "--keep", SAYS="It works. 100% <ok>"))
+        answer, = json.loads(self.board("Claude | lead", "inbox"))
+        self.assertEqual((answer["body"], answer["reply_to"], answer["sender"]), ("It works. 100% <ok>", 1, "Claude | seat"))
+        self.assertEqual(json.loads(self.board("Claude | seat", "inbox")), [])
+        # The kept chat knows what it answered.
+        self.assertEqual(self.deliver("next")[2]["earlier"], [])
+
+    def test_reply_never_answers_twice(self):
+        self.board("Claude | lead", "send", "Claude | seat", "question")
+        own = json.dumps([str(BOARD), "--folder", str(self.root / "mail"), "--me", "Claude | seat", "reply", "1", "mine"])
+        self.assertIn("already handled", self.reply("--reply", code=1, SAYS="second", ANSWER=own))
+        self.assertEqual([row["body"] for row in json.loads(self.board("Claude | lead", "inbox"))], ["mine"])
+
+    def test_unusable_output_is_not_paid_for_twice(self):
+        for number, text in enumerate(("", "x" * 20_001), 1):
+            self.board("Claude | lead", "send", "Claude | seat", "question")
+            self.assertIn("not sent", self.reply("--reply", code=1, SAYS=text))
+            self.assertEqual(self.calls(), number)
+            self.assertEqual(self.reply("--reply").strip(), "[]")
+            self.assertEqual(self.calls(), number)
+        # Both questions still wait in the inbox.
+        self.assertEqual(len(json.loads(self.board("Claude | seat", "inbox"))), 2)
+
+    def test_failed_run_is_not_posted_and_offered_again(self):
+        self.board("Claude | lead", "send", "Claude | seat", "question")
+        self.reply("--reply", code=3, SAYS="partial", CLIENT_EXIT="3")
+        self.assertEqual(json.loads(self.board("Claude | lead", "inbox")), [])
+        self.reply("--reply", SAYS="whole")
+        self.assertEqual(json.loads(self.board("Claude | lead", "inbox"))[0]["body"], "whole")
+
+    def test_automatic_answers_stop_in_a_long_conversation(self):
+        self.board("Claude | lead", "send", "Claude | seat", "1")
+        for number in range(1, 20):
+            self.board("Claude | seat" if number % 2 else "Claude | lead", "reply", str(number), str(number + 1))
+        self.board("Claude | seat", "ack", "19")
+        self.board("Claude | lead", "reply", "20", "21")
+        self.assertIn("20 messages", self.reply("--reply", code=1))
+        self.assertEqual(self.calls(), 0)
+        # Mail in another conversation is not held up by it.
+        self.board("Claude | lead", "send", "Claude | seat", "new")
+        self.reply("--reply", SAYS="fine")
+        self.assertEqual(self.calls(), 1)
+
+    def test_reply_refuses_output_meant_for_programs(self):
+        for arguments in (("--output-format", "json"), ("--output-format=stream-json",), ("--json",)):
+            error = self.board("Claude | seat", "wake", "--from", "Claude | lead", "--wait", "1", "--reply", "--",
+                               str(self.client), *arguments, code=2)
+            self.assertIn("plain text", error)
 
     def test_other_arguments_folder_or_session_use_another_chat(self):
         chat = self.deliver("one")[1]

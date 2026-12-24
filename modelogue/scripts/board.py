@@ -14,6 +14,11 @@ from delivery import notify, wait_for_mail, wake_lock
 import kept
 import mailboxes
 import scopes
+from programs import check_arguments, command_line, find, protected
+
+# Longest answer wake --reply sends, and the longest conversation it still answers in.
+REPLY_LIMIT = 20_000
+REPLY_THREAD = 20
 
 
 def address(value):
@@ -311,6 +316,64 @@ def save_progress(db, args, result):
                 (args.me, args.action, args.view, result[-1]["id"]))
 
 
+def check_reply(arguments):
+    """Refuse output formats meant for programs, because wake --reply sends the output as it is."""
+    for part, after in zip(arguments, [*arguments[1:], ""]):
+        name, _, value = part.partition("=")
+        if name == "--json" or name == "--output-format" and (value or after) != "text":
+            raise ValueError(f"--reply sends the output to the other session, so it must be plain text. Remove {name}")
+
+
+def deliver(db, args, program, result):
+    """Run the operator's command with one message on stdin. With --reply, send its output back as the answer."""
+    message, options, arguments = result[0], [], args.command[2:]
+    if args.reply:
+        size = db.execute("""WITH RECURSIVE up(id) AS (SELECT ? UNION ALL
+                SELECT reply_to FROM messages JOIN up USING(id) WHERE reply_to IS NOT NULL),
+            thread(id) AS (SELECT min(id) FROM up UNION ALL
+                SELECT m.id FROM messages m JOIN thread t ON m.reply_to = t.id)
+            SELECT count(*) FROM thread""", (message["id"],)).fetchone()[0]
+        if size > REPLY_THREAD:
+            # Two sessions that answer each other automatically always stay in one conversation.
+            save_progress(db, args, result)
+            raise SystemExit(f"This conversation has more than {REPLY_THREAD} messages, so --reply did not start the "
+                             f"command. Message #{message['id']} stays in the inbox.")
+    if args.keep is not None:
+        chat, options, message = kept.open_chat(db, args.me, args.peer, message, args.keep, program, arguments)
+    # The local operator chooses argv. Only stdin contains peer data.
+    child = subprocess.run(command_line([program, *options, *arguments]), env=protected(),
+                           input=json.dumps(message).encode(), stdout=subprocess.PIPE if args.reply else None)
+    if args.reply:
+        sys.stdout.buffer.write(child.stdout)
+        sys.stdout.buffer.flush()
+    if child.returncode:
+        if args.keep is not None:
+            kept.failed(db, args.me, args.peer, chat)
+        raise SystemExit(child.returncode)
+    # The command has run and may have cost something, so this message is not offered again whatever happens next.
+    save_progress(db, args, result)
+    try:
+        if args.reply:
+            answer(db, args, message["id"], child.stdout.decode("utf-8", "replace").strip())
+    finally:
+        if args.keep is not None:
+            kept.save(db, args.me, args.peer, chat, message, program, arguments)
+
+
+def answer(db, args, number, body):
+    if not 0 < len(body) <= REPLY_LIMIT:
+        raise SystemExit(f"The output was {'too long' if body else 'empty'}, so it was not sent. Message #{number} "
+                         "stays in the inbox.")
+    with db:
+        # Claim it first. The command may have answered by itself, or another session may have.
+        claimed = db.execute("UPDATE messages SET handled_by = ? WHERE id = ? AND handled_by IS NULL",
+                             (args.me, number)).rowcount
+    if not claimed:
+        raise SystemExit(f"Message #{number} was already handled, so the output was not sent.")
+    sent = perform(db, argparse.Namespace(action="reply", me=args.me, id=number, body=body, new=False, wait=None))
+    print(f"Sent as #{sent['queued']} to {sent['to']}.", file=sys.stderr)
+
+
 def change_alerts(args, folder):
     if (args.questions is None) == (args.choice == "allow"):
         raise ValueError("Use a number of questions with alerts allow, and only there")
@@ -362,6 +425,7 @@ def main():
     wake.add_argument("--from", dest="peer", required=True, type=address)
     wake.add_argument("--keep", nargs="?", type=int, const=kept.HOURS, metavar="HOURS",
                       help=f"Continue one Claude Code chat until it is idle this long (default {kept.HOURS})")
+    wake.add_argument("--reply", action="store_true", help="Send the command's output back as the answer")
     wake.add_argument("command", nargs=argparse.REMAINDER, help="-- executable [arguments...]")
     wake.set_defaults(new=True)
     for command in (inbox, wake):
@@ -418,13 +482,14 @@ def main():
             parser.error("wake requires named --me and --from addresses")
         if len(args.command) < 2 or args.command[0] != "--":
             parser.error("wake needs -- followed by a local command")
-        from programs import check_arguments, command_line, find, protected
         # A path is the operator's explicit choice. A bare name must come from PATH.
         program = find(args.command[1]) or (args.command[1] if Path(args.command[1]).name != args.command[1] else None)
         if not program:
             parser.error(f"{args.command[1]} was not found on PATH")
         try:
             check_arguments(program, args.command[2:])
+            if args.reply:
+                check_reply(args.command[2:])
             if args.keep is not None:
                 kept.check(program, args.command[2:], args.keep)
         except ValueError as error:
@@ -527,18 +592,7 @@ def main():
             if args.compact:
                 sys.stdout.reconfigure(encoding="utf-8")
             if args.action == "wake" and result:
-                # The local operator chooses argv. Only stdin contains peer data.
-                message, options, arguments = result[0], [], args.command[2:]
-                if args.keep is not None:
-                    chat, options, message = kept.open_chat(db, args.me, args.peer, message, args.keep, program, arguments)
-                child = subprocess.run(command_line([program, *options, *arguments]), env=protected(),
-                                       input=json.dumps(message).encode())
-                if child.returncode:
-                    if args.keep is not None:
-                        kept.failed(db, args.me, args.peer, chat)
-                    raise SystemExit(child.returncode)
-                if args.keep is not None:
-                    kept.save(db, args.me, args.peer, chat, message, program, arguments)
+                deliver(db, args, program, result)
             else:
                 print(output, flush=True)
             if args.action in ("inbox", "history"):
