@@ -69,6 +69,10 @@ Modelogue reads the model list your client saves. Open the model picker in Claud
 
 Run `claude -p "hello"` and `codex exec "hello"` to check that both clients are signed in and have quota left. This makes one call to each. A discussion is never retried automatically.
 
+## Chats titled with raw messages appear in Claude Code or Codex
+
+They were saved by a command that `wake` started. Add the option that [stops saving them](messaging.md#waiting-for-mail) to that command. Codex can also import Claude Code chats, so one saved by `claude -p` may show up there. To stop that, turn off the import of Claude Code chats in Codex. Existing chats stay until you archive them.
+
 ## The dashboard address does not open
 
 It changes every time. Use the one printed by the dashboard that is running now, starting with `http://127.0.0.1`. If the dashboard says to run a board command first, send a message and start it again.
