@@ -2,6 +2,7 @@
 """Check the shared adapter against the CLI on a disposable board. No model CLIs are called."""
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -138,6 +139,48 @@ class AdapterTest(Disposable):
         self.open(B).ack(mid)
         with self.assertRaisesRegex(ValueError, "claimed"):
             self.open("Claude | other").reply(mid, "Late")
+
+    def test_a_late_claim_names_the_winner(self):
+        mid = self.open(A).send("Claude", "Anyone?")["queued"]
+        self.open(B).ack(mid)
+        late = self.open("Claude | other")
+        for attempt in (late.ack, lambda number: late.reply(number, "Late")):
+            with self.assertRaisesRegex(ValueError, re.escape(f"#{mid} is already claimed by {B}")):
+                attempt(mid)
+        # Mail that this session cannot see stays unnamed.
+        private = self.open(A).send(B, "For you only")["queued"]
+        for number in (private, 999):
+            with self.assertRaisesRegex(ValueError, "missing or addressed elsewhere"):
+                late.ack(number)
+
+    def test_a_claim_can_be_undone(self):
+        sender, worker, other = "Codex | lead", "Claude | one", "Claude | two"
+        mid = self.open(sender).send("Claude", "Fix the parser")["queued"]
+        undo = lambda who, number=mid: self.cli(who, "ack", str(number), "--undo")
+        self.open(worker).ack(mid)
+        self.assertEqual(ids(self.open(other).inbox()), [])
+        with self.assertRaisesRegex(AssertionError, f"Only {re.escape(worker)} or {re.escape(sender)}"):
+            undo(other)
+        self.assertEqual(undo(sender), {"id": mid, "handled_by": None})
+        self.assertEqual(ids(self.open(other).inbox()), [mid])
+        # The claimer may give it back too, also under a new name.
+        self.open(worker).ack(mid)
+        self.cli(worker, "rename", "Claude | renamed")
+        undo("Claude | renamed")
+        with self.assertRaisesRegex(AssertionError, "not claimed"):
+            undo(sender)
+        # An answered message stays handled.
+        answer = self.open(other).reply(mid, "Done")["queued"]
+        with self.assertRaisesRegex(AssertionError, f"already answered in #{answer}"):
+            undo(sender)
+
+    def test_a_group_member_can_undo_only_their_own_ack(self):
+        a, b, c = map(self.open, (A, B, C))
+        root = a.send(B, "Hello", copies=[C])["thread"]
+        b.ack(root)
+        c.ack(root)
+        self.cli(B, "ack", str(root), "--undo")
+        self.assertEqual((ids(b.inbox()), ids(c.inbox())), ([root], []))
 
     def test_group_receipts_are_independent(self):
         a, b, c = map(self.open, (A, B, C))

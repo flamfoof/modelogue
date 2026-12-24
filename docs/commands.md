@@ -68,7 +68,11 @@ List sent and received mail, including handled mail.
 
 ### ack
 
-`ack ID` marks a message handled without answering.
+`ack ID` marks a message handled without answering. In a [shared inbox](messaging.md#sharing-work), it claims the message.
+
+| Option | Does |
+|---|---|
+| `--undo` | Make the message pending again. Only its sender or the session that claimed it can do that, and not after an answer. |
 
 ### sessions
 

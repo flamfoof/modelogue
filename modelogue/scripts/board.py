@@ -246,6 +246,8 @@ def run(db, args):
             raise ValueError("Restore this thread before handling it")
         group = db.execute("SELECT root_id FROM group_mail WHERE member=? AND message_id=?",
                            (args.me, args.id)).fetchone()
+        if getattr(args, "undo", False):
+            return unclaim(db, args, inboxes, group)
         if group:
             db.execute("UPDATE group_mail SET handled=1 WHERE member=? AND message_id=?", (args.me, args.id))
             if args.action == "ack":
@@ -258,7 +260,10 @@ def run(db, args):
             AND (handled_by IS NULL OR handled_by = ? COLLATE NOCASE)
             """, (args.me, args.id, *inboxes, args.me))
         if not changed.rowcount:
-            raise ValueError("Message missing, addressed elsewhere or claimed by another session")
+            row = db.execute("SELECT handled_by FROM messages WHERE id = ? AND recipient IN (?, ?)",
+                             (args.id, *inboxes)).fetchone()
+            raise ValueError(f"#{args.id} is already claimed by {row[0]}" if row else
+                             f"#{args.id} is missing or addressed elsewhere")
         if args.action == "ack":
             return {"id": args.id, "handled_by": args.me}
         args.to = db.execute("SELECT sender FROM messages WHERE id = ?", (args.id,)).fetchone()[0]
@@ -267,6 +272,27 @@ def run(db, args):
         INSERT INTO messages(sender, recipient, body, reply_to) VALUES (?, ?, ?, ?)
         """, (args.me, args.to, args.body, getattr(args, "id", None)))
     return {"queued": sent.lastrowid, "from": args.me, "to": args.to}
+
+
+def unclaim(db, args, inboxes, group):
+    """Make a handled message pending again, for example when the session that claimed it has stopped."""
+    if group:
+        db.execute("UPDATE group_mail SET handled=0 WHERE member=? AND message_id=?", (args.me, args.id))
+        return {"id": args.id, "handled_by": None}
+    row = db.execute("SELECT sender, recipient, handled_by FROM messages WHERE id = ?", (args.id,)).fetchone()
+    mine = [name.lower() for name in mailboxes.names(db, args.me)]
+    if not row or row[0].lower() not in mine and row[1].lower() not in map(str.lower, inboxes):
+        raise ValueError(f"#{args.id} is missing or addressed elsewhere")
+    sender, _, claimer = row
+    if not claimer:
+        raise ValueError(f"#{args.id} is not claimed")
+    if claimer.lower() not in mine and sender.lower() not in mine:
+        raise ValueError(f"Only {claimer} or {sender} can undo this claim")
+    answer = db.execute("SELECT id FROM messages WHERE reply_to = ?", (args.id,)).fetchone()
+    if answer:
+        raise ValueError(f"#{args.id} was already answered in #{answer[0]}")
+    db.execute("UPDATE messages SET handled_by = NULL WHERE id = ?", (args.id,))
+    return {"id": args.id, "handled_by": None}
 
 
 def check_page(args):
@@ -494,7 +520,9 @@ def main():
     send.add_argument("--cc", action="append", type=address, help="Additional named group participant")
     send.add_argument("body", help="The message, or - to read it from standard input")
     send.add_argument("--alert", action="store_true", help="Alert the other chat, and this one when it answers")
-    actions.add_parser("ack").add_argument("id", type=message_id)
+    ack = actions.add_parser("ack", help="Mark a message handled, or claim one in a shared inbox")
+    ack.add_argument("id", type=message_id)
+    ack.add_argument("--undo", action="store_true", help="Make it pending again, for its sender or whoever claimed it")
     reply = actions.add_parser("reply")
     reply.add_argument("id", type=message_id)
     reply.add_argument("body", help="The message, or - to read it from standard input")
