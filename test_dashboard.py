@@ -49,13 +49,13 @@ class DashboardTest(unittest.TestCase):
         return [message["id"] for message in dashboard.messages(self.db, root)]
 
     def test_empty(self):
-        self.assertEqual([{key: value for key, value in thread.items() if key != "waiting"}
+        self.assertEqual([{key: value for key, value in thread.items() if key not in ("waiting", "pending")}
                           for thread in dashboard.threads(self.db)], [])
         self.assertEqual(dashboard.messages(self.db, 1), [])
 
     def test_legacy_threads(self):
         self.add((1, A, B, None), (2, B, A, None))
-        self.assertEqual([{key: value for key, value in thread.items() if key != "waiting"}
+        self.assertEqual([{key: value for key, value in thread.items() if key not in ("waiting", "pending")}
                           for thread in dashboard.threads(self.db)], [
             {"id": 2, "last_id": 2, "updated_utc": sent(2), "count": 1, "sender": B, "recipient": A, "last_sender": B, "preview": "body 2",
              "report": None},
@@ -65,7 +65,7 @@ class DashboardTest(unittest.TestCase):
 
     def test_branched_and_interleaved(self):
         self.interleave()
-        self.assertEqual([{key: value for key, value in thread.items() if key != "waiting"}
+        self.assertEqual([{key: value for key, value in thread.items() if key not in ("waiting", "pending")}
                           for thread in dashboard.threads(self.db)], [
             {"id": 1, "last_id": 6, "updated_utc": sent(6), "count": 4, "sender": A, "recipient": B, "last_sender": A, "preview": "body 6",
              "report": None},
@@ -86,6 +86,11 @@ class DashboardTest(unittest.TestCase):
         self.interleave()
         waiting = lambda: {t["id"]: t["waiting"] for t in dashboard.threads(self.db)}
         self.assertEqual(waiting()[1], {"since": sent(1), "on": [B, A]})
+        pending = lambda: {t["id"]: t["pending"] for t in dashboard.threads(self.db)}[1]
+        before = pending()
+        self.db.execute("UPDATE messages SET handled_by='x' WHERE id=6")
+        self.assertEqual(pending(), before - 1)
+        self.db.execute("UPDATE messages SET handled_by=NULL WHERE id=6")
         self.db.execute("UPDATE messages SET handled_by='x' WHERE id IN (1, 3, 4)")
         self.assertEqual(waiting()[1], {"since": sent(6), "on": [B]})
         self.db.execute("UPDATE messages SET handled_by='x'")

@@ -37,9 +37,10 @@ def threads(db):
             UNION ALL
             SELECT root,m.id FROM messages m JOIN chain c ON m.reply_to=c.id
         )
-        SELECT t.root AS id, last_id, last.sent_utc AS updated_utc, count, m.sender, m.recipient,
+        SELECT t.root AS id, last_id, last.sent_utc AS updated_utc, count, pending, m.sender, m.recipient,
             last.sender AS last_sender, substr(last.body, 1, 300) AS preview
-        FROM (SELECT root, max(id) AS last_id, count(*) AS count FROM chain GROUP BY root) t
+        FROM (SELECT root, max(id) AS last_id, count(*) AS count,
+                sum((SELECT handled_by IS NULL FROM messages WHERE id=chain.id)) AS pending FROM chain GROUP BY root) t
         JOIN messages m ON m.id=t.root JOIN messages last ON last.id=last_id ORDER BY last_id DESC""")
     items = [dict(row, preview=" ".join(row["preview"].split())[:160], report=reports.get(row["id"])) for row in rows]
     if "group_mail" in tables:

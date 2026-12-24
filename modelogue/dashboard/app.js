@@ -316,7 +316,7 @@ async function selectThread(t, {older=false, from, to, keep=false}={}) {
   } catch { online(false); version = ""; }
 }
 // What the open conversation shows. Redrawing it for anything else would drop the reader's selected text.
-const shows = t => JSON.stringify([t.last_id,t.count,t.waiting,t.report]);
+const shows = t => JSON.stringify([t.last_id,t.pending,t.report]);
 async function refresh(force=false) {
   if (busy) return;
   busy = true;
