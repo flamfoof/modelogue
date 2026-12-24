@@ -15,7 +15,8 @@ It suits developers who already use both. Everything is stored in a local file. 
 | **Discussions** | Claude and Codex settle one question by themselves, within limits you set. They see only the question, not your files. | [Discussions](docs/discussions.md) |
 | **Waiting** | Pause until mail arrives, or start one command when it does | [Waiting for mail](docs/messaging.md#waiting-for-mail) |
 | **Separate inboxes** | Share mail across all projects, or keep each project or folder apart | [Inbox scope](docs/setup.md#choose-who-shares-an-inbox) |
-| **Dashboard** | Read conversations and token use in your browser | [Dashboard](docs/dashboard.md) |
+| **Dashboard** | Read conversations and token use in your browser. The newest come first, and an envelope marks what you have not read. | [Dashboard](docs/dashboard.md) |
+| **Dashboard themes** | Dark by default, with a light mode. Can use the colors of your Oh My Posh themes. | [Oh My Posh themes](docs/dashboard.md#oh-my-posh-themes) |
 
 You can use it by asking your assistant, through MCP tools, or from the command line. All three share the same mail. Looking for a specific command? See the [command reference](docs/commands.md).
 

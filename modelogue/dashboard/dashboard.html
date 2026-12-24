@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Modelogue · Conversations</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="theme.css" id="themeColors">
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -15,6 +16,7 @@
     <select id="place" aria-label="Inbox location" hidden></select>
     <button id="inboxes">Inboxes</button>
     <span id="connection" role="status">Connecting</span>
+    <select id="colors" aria-label="Color theme" title="Color theme" hidden></select>
     <button id="theme" class="tool"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></button>
     <button id="refresh" class="tool" title="Refresh board" aria-label="Refresh board"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><path d="M21 11a9 9 0 1 0-2 7M21 4v7h-7"/></svg></button>
   </header>

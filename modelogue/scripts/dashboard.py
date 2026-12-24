@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import mailboxes
+import posh
 import scopes
 
 
@@ -97,6 +98,25 @@ class Notes:
         self.load()["theme"] = theme
         self.save()
 
+    def colors(self):
+        """Return the chosen Oh My Posh theme, or an empty name for the built-in colors."""
+        name = self.load().get("colors")
+        return name if isinstance(name, str) else ""
+
+    def paint(self, name):
+        if not isinstance(name, str):
+            raise ValueError("Expected a theme name")
+        if name:
+            posh.stylesheet(posh.read(posh.available()[name]))  # Refuse a theme that cannot be used.
+        self.load()["colors"] = name
+        self.save()
+
+    def stylesheet(self):
+        try:
+            return posh.stylesheet(posh.read(posh.available()[self.colors()]))
+        except (KeyError, ValueError, OSError):
+            return ""  # Built-in colors, or a theme that was removed or damaged since.
+
     def seen(self, place):
         places = self.load().get("seen")
         marks = places.get(place or "") if isinstance(places, dict) else None
@@ -166,7 +186,7 @@ def dashboard(db, opened=None, notes=None):
             route = url.path[len(prefix):]
             # Browsers always send Origin with a POST, so another site cannot use a leaked address.
             if (not self.allowed(url) or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
-                    or route not in ("seen", "theme")):
+                    or route not in ("seen", "theme", "colors")):
                 self.send_error(404)
                 return
             try:
@@ -177,12 +197,14 @@ def dashboard(db, opened=None, notes=None):
                 with lock:
                     if route == "theme":
                         notes.choose(body)
+                    elif route == "colors":
+                        notes.paint(body)
                     else:
                         name = parse_qs(url.query).get("place", [opened])[0]
                         if name != opened and name not in {item.folder.name for item in scopes.everywhere()}:
                             raise ValueError("Unknown inbox")
                         notes.look(name, body)
-            except ValueError:
+            except (KeyError, ValueError):
                 self.send_error(400)
                 return
             except OSError:
@@ -204,6 +226,13 @@ def dashboard(db, opened=None, notes=None):
                 if not route:  # Send the chosen theme with the page, so it does not flash.
                     with lock:
                         data = data.replace(b'data-theme="dark"', f'data-theme="{notes.theme()}"'.encode())
+            elif route == "theme.css":
+                mime = "text/css"
+                with lock:
+                    data = notes.stylesheet().encode()
+            elif route == "themes":
+                with lock:
+                    data = json.dumps(dict(names=sorted(posh.available(), key=str.lower), chosen=notes.colors())).encode()
             elif route in ("threads", "messages", "inboxes", "places"):
                 params = parse_qs(url.query)
                 try:

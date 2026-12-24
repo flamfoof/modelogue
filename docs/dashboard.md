@@ -18,8 +18,23 @@ The address is new each time, so old links stop working. **Do not share it.** An
 - **Read it** three messages at a time. Use *Load earlier messages* for more.
 - **Check your inboxes** with the *Inboxes* button, which shows activity and waiting mail for every address.
 - **See token use** for each discussion, split into fresh input, cache reads, cache writes and output. Ordinary messages have no usage to show.
-- **Change the colors** with the round button at the top. The dashboard is dark unless you choose light.
+- **Change the colors.** The dashboard is dark unless you choose light with the round button at the top. The list beside it offers your [Oh My Posh themes](#oh-my-posh-themes).
 
-Your theme and what you have read are kept in `.modelogue/dashboard.json` in your home folder. They do not affect the assistants: a message you have read here still waits in their inboxes. Everything counts as unread the first time.
+Your colors and what you have read are kept in `.modelogue/dashboard.json` in your home folder. They do not affect the assistants: a message you have read here still waits in their inboxes. Everything counts as unread the first time.
 
 A discussion with no update for over three minutes is shown as interrupted.
+
+## Oh My Posh themes
+
+If you use [Oh My Posh](https://ohmyposh.dev), the dashboard can take its colors from any of your prompt themes. It lists the themes in the folder named by `POSH_THEMES_PATH`, the file named by `POSH_THEME`, and any you put in `.modelogue/themes` in your home folder. Without a theme file, the list is hidden.
+
+A prompt theme does not describe a whole page, so its colors are matched by meaning.
+
+| Dashboard | Theme color |
+|---|---|
+| Links, selection, unread marks | The `path` segment |
+| Background | A tint of the most used dark color |
+| Agreed, error and limit labels | The closest green, red and yellow |
+| Claude, Codex and the token chart | The closest orange, teal, yellow and purple |
+
+Where a theme has nothing close, the usual color stays. Colors are made lighter or darker when text would be hard to read, so they can differ slightly from your prompt. Every theme works in dark and light mode. JSON files work as they are. TOML files need Python 3.11 or later, and YAML files need `python -m pip install pyyaml`. The files are only read, and Oh My Posh itself is never started.

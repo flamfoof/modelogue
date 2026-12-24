@@ -105,8 +105,8 @@ function stats(report) {
   usage.append(ring);
   const segments = [];
   let angle = 0;
-  for (const [key,label,color] of [["input","Fresh input","#5145df"],["cache_read","Cache read","#16a79d"],
-      ["cache_write","Cache write","#f2a343"],["output","Output","#ad7dea"]]) {
+  for (const [key,label,color] of [["input","Fresh input","var(--chart-input)"],["cache_read","Cache read","var(--chart-read)"],
+      ["cache_write","Cache write","var(--chart-write)"],["output","Output","var(--chart-output)"]]) {
     const n = report.turns.reduce((sum,t) => sum+(t.usage?.[key] || 0),0);
     const end = angle + 360*n/(total || 1);
     segments.push(color+" "+angle+"deg "+end+"deg");
@@ -292,6 +292,37 @@ $("theme").onclick = () => {
   get("theme",name).catch(() => online(false));
 };
 theme(document.documentElement.dataset.theme);
+async function themes() {
+  try {
+    const {names, chosen} = await get("themes"), select = $("colors");
+    const group = el("optgroup");
+    group.label = "Oh My Posh";
+    group.append(...names.map(name => el("option","",name)));
+    const standard = el("option","","Modelogue colors");
+    standard.value = "";
+    select.replaceChildren(standard,group);
+    select.value = names.includes(chosen) ? chosen : "";
+    select.dataset.chosen = select.value;
+    select.hidden = !names.length;
+  } catch { online(false); }
+}
+$("colors").onchange = async () => {
+  const select = $("colors");
+  try {
+    await get("colors",select.value);
+    select.dataset.chosen = select.value;
+    select.title = "Color theme";
+    // The new rules replace the old ones once loaded, so the page does not flash.
+    const old = $("themeColors"), link = old.cloneNode();
+    link.href = "theme.css?"+Date.now();
+    link.onload = () => old.remove();
+    old.after(link);
+  } catch {
+    select.title = "This theme has no colors the dashboard can use";
+    select.value = select.dataset.chosen;
+  }
+};
+themes();
 $("readAll").onclick = () => look(all);
 // Reading the conversation shown at the start counts once the reader uses it.
 $("thread").onpointerdown = () => { opened = current?.id; seen(); };

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Check dashboard queries against an in-memory board."""
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from argparse import Namespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent / "modelogue/scripts"))
 import dashboard
@@ -177,6 +179,27 @@ class DashboardTest(unittest.TestCase):
             self.assertIn('data-theme="light"', get())
             notes.write_text("damaged", encoding="utf-8")
             self.assertIn('data-theme="dark"', self.serve(notes)[0]())
+
+    def test_prompt_theme_supplies_the_colors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            theme = Path(folder) / "mine.omp.json"
+            theme.write_text('{"blocks": [{"segments": [{"type": "path", "foreground": "#bd93f9"}]}]}', encoding="utf-8")
+            (Path(folder) / "empty.omp.json").write_text("{}", encoding="utf-8")
+            clean = {"POSH_THEMES_PATH": folder, "POSH_THEME": ""}
+            with mock.patch.dict(os.environ, clean), mock.patch.object(Path, "home", return_value=Path(folder)):
+                notes = Path(folder) / "dashboard.json"
+                get, post = self.serve(notes)
+                self.assertEqual(get("themes"), {"names": ["empty", "mine"], "chosen": ""})
+                css = lambda: dashboard.Notes(notes).stylesheet()
+                self.assertEqual(css(), "")
+                for name in ("empty", "../mine", "missing", ["mine"]):
+                    self.assertEqual(post("colors", name), 400, name)
+                self.assertEqual(post("colors", "mine"), 204)
+                self.assertEqual(get("themes")["chosen"], "mine")
+                self.assertIn("--blue:#bd93f9", css())
+                theme.unlink()  # The page still opens after a theme disappears.
+                self.assertEqual(css(), "")
+                self.assertEqual(post("colors", ""), 204)
 
     def test_writes_are_checked(self):
         self.interleave()
