@@ -126,7 +126,7 @@ GROUPS = ("day", "session", "none")
 
 
 class Notes:
-    """The reader's theme and the newest message seen in each conversation, kept beside the inboxes."""
+    """The reader's choices and the newest message seen in each conversation, kept beside the inboxes."""
 
     def __init__(self, path=None):
         self.path, self.data = path, {}
@@ -196,29 +196,43 @@ class Notes:
         marked = places.get(place or "") if isinstance(places, dict) else None
         return {root for root in marked if type(root) is int} if isinstance(marked, list) else set()
 
-    def quiet(self):
-        """Return the muted inboxes."""
-        places = self.load().get("quiet")
+    def port(self):
+        """Return the port to use again. Browsers tie permission for notifications to it."""
+        port = self.load().get("port")
+        return port if type(port) is int and 1024 <= port <= 65535 else 0
+
+    def keep(self, port):
+        if not self.port():
+            self.data["port"] = port
+            self.save()
+
+    def inboxes(self, kind):
+        """Return the inboxes that are muted (quiet) or send desktop notifications (notify)."""
+        places = self.load().get(kind)
         return {name for name in places if isinstance(name, str)} if isinstance(places, list) else set()
 
+    def alert(self, place, mode):
+        """Choose whether an inbox counts unread mail, also sends notifications, or is muted."""
+        if mode not in ("count", "notify", "quiet"):
+            raise ValueError("Unknown mode")
+        chosen = {kind: self.inboxes(kind) - {place or ""} for kind in ("notify", "quiet")}
+        if mode in chosen:
+            chosen[mode].add(place or "")
+        self.data.update({kind: sorted(names) for kind, names in chosen.items()})
+        self.save()
+
     def flag(self, place, change):
-        """Pin or mute one conversation, or mute the whole inbox when no conversation is named."""
+        """Pin or mute one conversation."""
         if not isinstance(change, dict) or set(change) != {"id", "kind", "on"} or type(change["on"]) is not bool:
             raise ValueError("Expected id, kind and on")
         root, kind = change["id"], change["kind"]
-        if root is None and kind == "muted":
-            marked, entry = self.quiet(), place or ""
-        elif type(root) is int and kind in ("pinned", "muted"):
-            marked, entry = self.flagged(kind, place), root
-        else:
+        if type(root) is not int or kind not in ("pinned", "muted"):
             raise ValueError("Unknown mark")
-        (marked.add if change["on"] else marked.discard)(entry)
-        if root is None:
-            self.data["quiet"] = sorted(marked)
-        else:
-            if not isinstance(self.data.get(kind), dict):
-                self.data[kind] = {}
-            self.data[kind][place or ""] = sorted(marked)
+        marked = self.flagged(kind, place)
+        (marked.add if change["on"] else marked.discard)(root)
+        if not isinstance(self.data.get(kind), dict):
+            self.data[kind] = {}
+        self.data[kind][place or ""] = sorted(marked)
         self.save()
 
     def look(self, place, marks):
@@ -237,16 +251,16 @@ def fresh(item, seen, muted):
     return item["last_id"] > seen.get(str(item["id"]), 0) and item["id"] not in muted
 
 
-def activity(folder, seen, muted=(), quiet=False):
-    """Return when an inbox last received mail and how many conversations have unseen messages."""
+def activity(folder, seen, muted=(), mode="count"):
+    """Return when an inbox last received mail, how many conversations have unseen messages and the newest of those."""
     try:
         with closing(connect(folder)) as db:
             items = threads(db)
     except (sqlite3.Error, ValueError):
-        return dict(updated_utc=None, unread=0, quiet=quiet)
-    return dict(updated_utc=items[0]["updated_utc"] if items else None,
-                quiet=quiet,
-                unread=0 if quiet else sum(fresh(item, seen, muted) for item in items))
+        return dict(updated_utc=None, unread=0, newest=0, mode=mode)
+    new = [] if mode == "quiet" else [item["last_id"] for item in items if fresh(item, seen, muted)]
+    return dict(updated_utc=items[0]["updated_utc"] if items else None, unread=len(new),
+                newest=max(new, default=0), mode=mode)
 
 
 def boards(start=None):
@@ -260,7 +274,7 @@ def boards(start=None):
     return connect(chosen.folder), chosen.folder.name
 
 
-def dashboard(db, opened=None, notes=None):
+def dashboard(db, opened=None, notes=None, port=0):
     """Serve db first. Other inboxes open when the reader selects them. Reading marks are kept in notes."""
     notes = Notes(notes)
     connections = {opened: db}
@@ -273,13 +287,17 @@ def dashboard(db, opened=None, notes=None):
         ("app.js", "app.js", "text/javascript"), ("format.js", "format.js", "text/javascript"), ("icon.ico", "icon.ico", "image/x-icon"))}
 
     class Server(ThreadingHTTPServer):
-        used = True
+        used, ready = True, False
+        # Never share the port with another program. On Windows, reusing an address would allow that.
+        allow_reuse_address = os.name != "nt"
+        allow_reuse_port = False
 
         def server_close(self):
             super().server_close()
-            with lock:
-                for connection in connections.values():
-                    connection.close()
+            if self.ready:  # Failing to get a port also ends here, and the next try needs the database.
+                with lock:
+                    for connection in connections.values():
+                        connection.close()
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 30
@@ -304,7 +322,7 @@ def dashboard(db, opened=None, notes=None):
             sent = self.rfile.read(size) if 0 < size <= 1_000_000 else b""
             # Browsers always send Origin with a POST, so another site cannot use a leaked address.
             if (not self.allowed(url) or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
-                    or route not in ("seen", "flag", "group", "theme", "colors")):
+                    or route not in ("seen", "flag", "alert", "group", "theme", "colors")):
                 self.send_error(404)
                 return
             try:
@@ -320,7 +338,7 @@ def dashboard(db, opened=None, notes=None):
                         name = parse_qs(url.query).get("place", [opened])[0]
                         if name != opened and name not in {item.folder.name for item in scopes.everywhere()}:
                             raise ValueError("Unknown inbox")
-                        (notes.flag if route == "flag" else notes.look)(name, body)
+                        dict(seen=notes.look, flag=notes.flag, alert=notes.alert)[route](name, body)
             except (KeyError, ValueError):
                 self.send_error(400)
                 return
@@ -364,10 +382,11 @@ def dashboard(db, opened=None, notes=None):
                             ready = db.execute("SELECT 1 FROM sqlite_master WHERE name='hidden_mail'").fetchone()
                             payload = mailboxes.directory(db) if ready else []
                         elif route == "places":
-                            quiet = notes.quiet()
+                            modes = {key: mode for mode in ("notify", "quiet") for key in notes.inboxes(mode)}
                             payload = [dict(id=key, name=item.name, scope=item.scope, detail=item.detail,
-                                            open=key == opened, **activity(item.folder, notes.seen(key), notes.flagged("muted", key),
-                                                       key in quiet))
+                                            open=key == opened,
+                                            **activity(item.folder, notes.seen(key), notes.flagged("muted", key),
+                                                       modes.get(key, "count")))
                                        for key, item in places.items()]
                             payload.sort(key=lambda item: item["updated_utc"] or "", reverse=True)
                         elif route == "threads":
@@ -414,7 +433,11 @@ def dashboard(db, opened=None, notes=None):
             self.end_headers()
             self.wfile.write(data)
 
-    server = Server(("127.0.0.1", 0), Handler)
+    try:
+        server = Server(("127.0.0.1", port), Handler)
+    except OSError:  # Something else uses that port now.
+        server = Server(("127.0.0.1", 0), Handler)
+    server.ready = True
     return server, f"http://127.0.0.1:{server.server_port}{prefix}"
 
 
@@ -437,11 +460,13 @@ def main():
     if args.open and launch.reuse(opened):
         board.close()
         return
-    server, address = dashboard(board, opened, scopes.home() / "dashboard.json")
+    notes = Notes(scopes.home() / "dashboard.json")
+    server, address = dashboard(board, opened, notes.path, notes.port() if args.open else 0)
     with server:
         if sys.stdout:  # A shortcut starts without a terminal.
             print(address, flush=True)
         if args.open:
+            notes.keep(server.server_port)
             launch.share(address)
             launch.show(address, opened)
             threading.Thread(target=launch.stop_when_unused, args=(server,), daemon=True).start()

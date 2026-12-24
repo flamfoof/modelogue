@@ -14,7 +14,7 @@ dialog::backdrop{background:var(--backdrop)}
 #boxes small{color:var(--muted)}
 #boxes .version{display:inline-block}
 button:focus-visible,input:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-button[hidden]{display:none}
+button[hidden],.tool[hidden]{display:none}
 header,.row,footer,.search,.pill{display:flex;align-items:center;gap:9px}
 header{height:72px;padding:0 2.4vw;background:var(--panel);border-bottom:1px solid var(--line)}
 header strong{font-size:21px;letter-spacing:-.9px}
@@ -128,9 +128,13 @@ dialog{background:var(--panel)}
 .thread .mark{margin-left:auto;font-size:11px;color:var(--muted)}
 .thread .mark+.pill{margin-left:0}
 .muted{opacity:.6}
-#quiet .slash{display:none}
-#quiet[aria-pressed=true]{color:var(--amber)}
-#quiet[aria-pressed=true] .slash{display:block}
+#bell{position:relative}
+#bell select{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;font:inherit;color:var(--text);background:var(--panel)}
+#bell:focus-within{outline:2px solid var(--blue);outline-offset:2px}
+#bell .slash,#bell .dot{display:none}
+#bell[data-mode=quiet],#bell.blocked{color:var(--amber)}
+#bell[data-mode=notify] .dot{display:block;fill:currentColor;stroke:none}
+#bell[data-mode=quiet] .slash{display:block}
 #inboxes{white-space:nowrap}
 #group{font:inherit;font-size:12px;color:var(--muted);background:var(--panel);border:0;border-radius:6px;padding:2px 0;margin-left:auto}
 h3.group{margin:14px 12px 6px;font-size:11px;font-weight:650;letter-spacing:.6px;color:var(--muted)}

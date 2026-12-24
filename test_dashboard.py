@@ -236,11 +236,41 @@ class DashboardTest(unittest.TestCase):
             saved = dashboard.Notes(notes)
             items = dashboard.threads(self.db)
             self.assertEqual([dashboard.fresh(item, {}, saved.flagged("muted", None)) for item in items], [False, True])
-            self.assertEqual(flag(None, "muted"), 204)
-            self.assertEqual(saved.quiet(), {""})
-            for bad in ({"id": None, "kind": "pinned", "on": True}, {"id": 1, "kind": "seen", "on": True},
+            for bad in ({"id": None, "kind": "muted", "on": True}, {"id": 1, "kind": "seen", "on": True},
                         {"id": True, "kind": "muted", "on": True}, {"id": 1, "kind": "muted", "on": 1}, {"id": 1}):
                 self.assertEqual(post("flag", bad), 400, bad)
+
+    def test_inbox_modes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            get, post = self.serve(Path(folder) / "dashboard.json")
+            saved = dashboard.Notes(Path(folder) / "dashboard.json")
+            modes = lambda: (saved.inboxes("notify"), saved.inboxes("quiet"))
+            self.assertEqual(modes(), (set(), set()))
+            for mode, expected in (("notify", ({""}, set())), ("quiet", (set(), {""})), ("count", (set(), set()))):
+                self.assertEqual(post("alert", mode), 204)
+                self.assertEqual(modes(), expected)
+            self.assertEqual((post("alert", "x"), post("alert", [])), (400, 400))
+
+    def test_port_is_kept_but_never_shared(self):
+        with tempfile.TemporaryDirectory() as folder:
+            notes = dashboard.Notes(Path(folder) / "dashboard.json")
+            self.assertEqual(notes.port(), 0)
+            first, _ = dashboard.dashboard(sqlite3.connect(":memory:"))
+            self.addCleanup(first.server_close)
+            notes.keep(first.server_port)
+            second, address = dashboard.dashboard(self.db, port=notes.port())
+            self.addCleanup(second.server_close)
+            self.assertNotEqual(second.server_port, first.server_port)
+            threading.Thread(target=second.serve_forever, daemon=True).start()
+            self.addCleanup(second.shutdown)
+            with urlopen(address + "threads", timeout=5) as response:  # Its database is still open.
+                self.assertEqual(json.load(response)["threads"], [])
+            notes.keep(second.server_port)
+            self.assertEqual(notes.port(), first.server_port)
+            first.server_close()
+            again, _ = dashboard.dashboard(sqlite3.connect(":memory:"), port=notes.port())
+            self.addCleanup(again.server_close)
+            self.assertEqual(again.server_port, notes.port())
 
     def test_dark_unless_the_reader_chose_light(self):
         with tempfile.TemporaryDirectory() as folder:

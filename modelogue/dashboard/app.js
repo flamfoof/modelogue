@@ -342,6 +342,33 @@ $("inboxes").onclick = async () => {
     }
   } catch { boxes.textContent = "Inboxes unavailable. Check the dashboard server version."; }
 };
+function bell(mode) {
+  const blocked = mode === "notify" && window.Notification?.permission !== "granted";
+  $("alerts").value = $("bell").dataset.mode = mode;
+  $("bell").classList.toggle("blocked",blocked);
+  $("bell").title = blocked ? "Your browser does not allow notifications from this page. Choose again to ask" :
+    {count:"Notifications are off", notify:"Notifications are on", quiet:"This inbox is muted"}[mode];
+}
+const announced = {};
+// Say which inbox has new mail, but never what it says: a notification can show on a locked screen.
+function announce(item) {
+  const last = announced[item.id];
+  announced[item.id] = Math.max(item.newest,last || 0);
+  if (last === undefined || item.newest <= last || item.mode !== "notify" || document.hasFocus()) return;
+  if (window.Notification?.permission !== "granted") return;
+  // Another open page may have shown it already.
+  const key = "announced-"+item.id;
+  if (localStorage.getItem(key) === String(item.newest)) return;
+  localStorage.setItem(key,item.newest);
+  const note = new Notification("Modelogue",{body:"New messages in "+item.name, icon:"icon.ico", tag:item.id, renotify:true});
+  note.onclick = () => {
+    window.focus();
+    note.close();
+    if ($("place").value === item.id) return;
+    $("place").value = item.id;
+    $("place").onchange();
+  };
+}
 async function places() {
   try {
     const items = await get("places"), select = $("place");
@@ -353,10 +380,9 @@ async function places() {
     select.title = elsewhere ? elsewhere+" other "+(elsewhere === 1 ? "inbox has" : "inboxes have")+" unread messages" : "";
     select.classList.toggle("unread",elsewhere > 0);
     const here = items.find(item => chosen ? item.id === chosen : item.open);
-    $("quiet").hidden = !here;
-    $("quiet").setAttribute("aria-pressed",!!here?.quiet);
-    $("quiet").title = here?.quiet ? "Unmute this inbox" : "Mute this inbox";
-    $("quiet").setAttribute("aria-label",$("quiet").title);
+    $("bell").hidden = !here;
+    if (here && document.activeElement !== $("alerts")) bell(here.mode);
+    items.forEach(announce);
     // Rebuilding the list would close it while the reader is choosing.
     const state = JSON.stringify(items)+new Date().toDateString();
     if (state === shownPlaces || shownPlaces && document.activeElement === select) return;
@@ -365,7 +391,7 @@ async function places() {
       const shared = items.filter(other => other.name === item.name).length > 1;
       const option = el("option","",(item.unread ? "✉ " : "")+(shared ? item.detail : item.name)+
         (item.scope === "global" ? "" : " · "+item.scope)+(item.updated_utc ? " · "+when(item.updated_utc) : "")+
-        (item.quiet ? " · muted" : item.unread ? " · "+fmt(item.unread)+" unread" : ""));
+        (item.mode === "quiet" ? " · muted" : item.unread ? " · "+fmt(item.unread)+" unread" : ""));
       option.value = item.id;
       option.title = item.detail;
       option.selected = chosen ? item.id === chosen : item.open;
@@ -500,7 +526,16 @@ $("colors").onchange = async () => {
   }
 };
 themes();
-$("quiet").onclick = () => flag(null,"muted",$("quiet").getAttribute("aria-pressed") !== "true");
+$("alerts").onchange = async () => {
+  const mode = $("alerts").value;
+  $("alerts").blur();
+  try {
+    if (mode === "notify") await window.Notification?.requestPermission();
+    await get("alert",mode);
+    bell(mode);
+    places();
+  } catch { online(false); }
+};
 $("group").value = document.documentElement.dataset.group;
 $("group").onchange = () => {
   list();
