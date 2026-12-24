@@ -67,7 +67,7 @@ In the Claude Code chat that has become long, name a new session.
 Open a new chat in the same project, and have it take over.
 
 ```text
-/modelogue You are Claude | my-app-2. Read your inbox and continue that work.
+/modelogue You are Claude | my-app-2. Read the handoff from Claude | my-app and continue that work.
 ```
 
 In Codex, write `$modelogue` and `Codex | my-app-2` instead. The new chat knows only what the message says and what is in the project, so read the handoff before you close the old chat.
@@ -128,6 +128,8 @@ The first command prints this. `queued` is the message ID, so use it in place of
 | Work through a list of separate jobs | Modelogue as a [queue](docs/messaging.md#sharing-work) | Each job goes to one session, and one that stops can be taken over |
 | Split one job into parts | One session with its own subagents | They get their task and report back without a mailbox |
 
+[Examples](docs/examples.md) shows what to type for these and other tasks, and what to expect.
+
 **We advise against splitting one job between sessions of the same assistant.** Every session rereads its own chat while it waits for the others, which adds up. In our only direct comparison, a small web app, four Claude sessions used 1.39 million tokens and one session used 0.41 million, with an equally good result. That session used no subagents, so we have no numbers for them.
 
 ## When to use something else
@@ -165,6 +167,7 @@ Alerts have reached open Claude Code and Codex chats on Windows. The full automa
 | Page | Read it to |
 |---|---|
 | [Setup](docs/setup.md) | Install, change or remove Modelogue, or configure MCP by hand |
+| [Examples](docs/examples.md) | See what to type for common tasks, and what to expect |
 | [Messaging](docs/messaging.md) | Use mail, groups, history and waiting |
 | [Discussions](docs/discussions.md) | Run a limited discussion and choose models |
 | [Dashboard](docs/dashboard.md) | Browse conversations |
