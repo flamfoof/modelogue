@@ -8,7 +8,7 @@ import sys
 import time
 import webbrowser
 from pathlib import Path
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 import scopes
 
@@ -77,6 +77,22 @@ def reuse(place):
         return False
     show(address, place)
     return True
+
+
+def retire():
+    """Ask a dashboard from another version to stop, so the new one gets its port. Return True if it agreed.
+
+    Only the secret address identifies it. A process ID could belong to another program by now."""
+    try:
+        known = json.loads(record().read_text(encoding="utf-8"))
+        address = known["address"]
+        if known["build"] == build() or not address.startswith("http://127.0.0.1:"):
+            return False
+        request = Request(address + "quit", b"null", {"Origin": "/".join(address.split("/")[:3])})
+        with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
+            return response.status == 204
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False  # Not running, or older than v0.14.23.
 
 
 def stop_when_unused(server, minutes=60, step=30):

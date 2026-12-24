@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import sys
 import threading
+import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -318,8 +319,10 @@ def boards(start=None):
     return connect(chosen.folder), chosen.folder.name
 
 
-def dashboard(db, opened=None, notes=None, port=0):
-    """Serve db first. Other inboxes open when the reader selects them. Reading marks are kept in notes."""
+def dashboard(db, opened=None, notes=None, port=0, patience=0):
+    """Serve db first. Other inboxes open when the reader selects them. Reading marks are kept in notes.
+
+    Wait up to patience seconds for the port, then use another one."""
     notes = Notes(notes)
     connections = {opened: db}
     prefix = "/" + secrets.token_urlsafe(24) + "/"
@@ -366,8 +369,13 @@ def dashboard(db, opened=None, notes=None, port=0):
             sent = self.rfile.read(size) if 0 < size <= 1_000_000 else b""
             # Browsers always send Origin with a POST, so another site cannot use a leaked address.
             if (not self.allowed(url) or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
-                    or route not in ("seen", "flag", "alert", "group", "theme", "colors")):
+                    or route not in ("seen", "flag", "alert", "group", "theme", "colors", "quit")):
                 self.send_error(404)
+                return
+            if route == "quit":  # A newer dashboard takes over.
+                self.send_response(204)
+                self.end_headers()
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             try:
                 body = json.loads(sent)
@@ -479,10 +487,16 @@ def dashboard(db, opened=None, notes=None, port=0):
             self.end_headers()
             self.wfile.write(data)
 
-    try:
-        server = Server(("127.0.0.1", port), Handler)
-    except OSError:  # Something else uses that port now.
-        server = Server(("127.0.0.1", 0), Handler)
+    end = time.monotonic() + patience
+    while True:
+        try:
+            server = Server(("127.0.0.1", port), Handler)
+            break
+        except OSError:  # Something else uses that port now.
+            if time.monotonic() >= end:
+                server = Server(("127.0.0.1", 0), Handler)
+                break
+            time.sleep(0.1)
     server.ready = True
     return server, f"http://127.0.0.1:{server.server_port}{prefix}"
 
@@ -507,7 +521,8 @@ def main():
         board.close()
         return
     notes = Notes(scopes.home() / "dashboard.json")
-    server, address = dashboard(board, opened, notes.path, notes.port() if args.open else 0)
+    replaced = args.open and launch.retire()
+    server, address = dashboard(board, opened, notes.path, notes.port() if args.open else 0, 5 if replaced else 0)
     with server:
         if sys.stdout:  # A shortcut starts without a terminal.
             print(address, flush=True)

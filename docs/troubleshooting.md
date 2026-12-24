@@ -77,6 +77,10 @@ They were saved by a command that `wake` started. Add the option that [stops sav
 
 It changes every time, so bookmarks stop working. Start the dashboard with `--open`, or use the address printed by the one that is running now, starting with `http://127.0.0.1`. If the dashboard says to run a board command first, send a message and start it again.
 
+## The page says that the dashboard stopped or was replaced
+
+It stops an hour after its last page is closed, when you close its terminal, or when the computer restarts. Open it again with the shortcut or `--open`. *Replaced* means that another version was opened later. Continue in its tab.
+
 ## Something else
 
 [Open an issue](https://github.com/flamfoof/modelogue/issues) with the command, the exact error and your system. Remove private message text first.

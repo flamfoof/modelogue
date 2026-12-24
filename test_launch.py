@@ -9,6 +9,8 @@ import threading
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "modelogue/scripts"))
@@ -49,6 +51,31 @@ class LaunchTest(unittest.TestCase):
         server.server_close()
         self.assertFalse(launch.reuse("inbox"))
         self.assertEqual(self.opened.call_count, 1)
+
+    def test_an_older_dashboard_hands_over_its_port(self):
+        import sqlite3
+        self.assertFalse(launch.retire())
+        server, address, worker = self.serve()
+        port = server.server_port
+        launch.share(address)
+        self.assertFalse(launch.retire())  # The same version is reused instead.
+        self.assertTrue(worker.is_alive())
+        launch.record().write_text(json.dumps(dict(address=address, build="older")), encoding="utf-8")
+        with self.assertRaises(HTTPError) as refused:  # Another site cannot stop it, even with a leaked address.
+            urlopen(Request(address + "quit", b"null", {"Origin": "http://example.com"}), timeout=5)
+        refused.exception.close()
+        self.assertTrue(worker.is_alive())
+        threading.Timer(0.5, lambda: (worker.join(5), server.server_close())).start()  # As main() does.
+        self.assertTrue(launch.retire())
+        newer, fresh = dashboard.dashboard(sqlite3.connect(":memory:", check_same_thread=False), port=port, patience=5)
+        self.addCleanup(newer.server_close)
+        self.assertEqual(newer.server_port, port)
+        self.assertNotEqual(fresh, address)
+
+    def test_a_dashboard_that_cannot_stop_is_left_alone(self):
+        for address in ("http://127.0.0.1:9/x/", "http://example.com/x/", None):
+            launch.record().write_text(json.dumps(dict(address=address, build="older")), encoding="utf-8")
+            self.assertFalse(launch.retire(), address)
 
     def test_an_unused_dashboard_stops(self):
         server, address, worker = self.serve()

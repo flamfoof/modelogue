@@ -12,6 +12,8 @@ python modelogue/scripts/dashboard.py --open
 
 It stops an hour after you close its last page, or when you press Ctrl+C. To start it with a click from now on, run the same command with `--shortcut` instead. That adds *Modelogue* to your Windows desktop or Linux application menu, for the inbox of the folder you run it in. Delete the shortcut to undo it. Without an option, the command only prints the address.
 
+After an update, `--open` replaces the dashboard that is still running, and its old page tells you so. The same happens when you open it from two different copies of Modelogue. A dashboard from before v0.14.23 cannot be replaced, so stop that one yourself.
+
 The address is new each time, so old links stop working. **Do not share it.** Any program on your computer that has it can read your messages. The dashboard cannot send, change or delete mail. It works offline and makes no model calls.
 
 - **Switch inboxes** with the list at the top, which appears when you have more than one. The dashboard opens the inbox for the current folder, or the latest one used. The inbox with the newest mail comes first, and each shows when it was last updated and how many conversations you have not read.

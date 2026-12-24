@@ -8,7 +8,7 @@ const participants = t => t.members || [t.sender, t.recipient];
 const title = t => participants(t).map(agent).join(t.members ? " · " : " ↔ ");
 const labels = {agreed:"Agreed", running:"Running", budget:"Message limit", turn_limit:"Turn limit",
   agent_budget:"Agent limit", usage_limit:"Usage limit", interrupted:"Interrupted", error:"Error", manual:"Messages"};
-let all = [], spots = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0, found = {}, searches = 0, fresh = 0;
+let all = [], spots = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0, found = {}, searches = 0, fresh = 0, lost = "";
 const sources = new Set();
 
 const ENVELOPES = {unread:"M3 6h18v13H3zM3 7l9 7 9-7", read:"M3 10l9-6 9 6v10H3zM3 10l9 6 9-6"};
@@ -284,12 +284,25 @@ function draw() {
 }
 async function get(route, body) {
   const place = $("place").value;
-  const response = await fetch(route+(place ? (route.includes("?") ? "&" : "?")+"place="+encodeURIComponent(place) : ""),
-    body === undefined ? {} : {method:"POST", body:JSON.stringify(body)});
+  let response;
+  try {
+    response = await fetch(route+(place ? (route.includes("?") ? "&" : "?")+"place="+encodeURIComponent(place) : ""),
+      body === undefined ? {} : {method:"POST", body:JSON.stringify(body)});
+  } catch (error) {
+    lost = "stopped";
+    throw error;
+  }
+  // Another dashboard on the same port does not know this page's address.
+  lost = response.status === 404 ? "replaced" : "";
   if (!response.ok) throw Error("Board unavailable");
   if (response.status !== 204) return response.json();
 }
+const NOTICES = {
+  stopped:"The dashboard has stopped, so this page no longer updates. Start it again with your shortcut, or run python modelogue/scripts/dashboard.py --open",
+  replaced:"This dashboard was replaced by one opened later, so this page no longer updates. Continue in the newer tab, or open the dashboard again."};
 function online(ok) {
+  $("notice").hidden = ok || !lost;
+  $("notice").textContent = ok ? "" : NOTICES[lost] || "";
   $("connection").textContent = ok ? "Live" : "Disconnected";
   $("connection").className = ok ? "live" : "";
 }
