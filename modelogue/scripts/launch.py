@@ -63,36 +63,53 @@ def show(address, place):
     webbrowser.open(f"{address}#{place}")
 
 
-def reuse(place):
-    """Open the dashboard that is already running and return True, or return False."""
+def running():
+    """Return the address and build of the dashboard that was started last, if it still answers."""
     try:
         known = json.loads(record().read_text(encoding="utf-8"))
-        address = known["address"]
-        if known["build"] != build() or not address.startswith("http://127.0.0.1:"):
-            return False
+        address, _ = known["address"], known["build"]
+        if not address.startswith("http://127.0.0.1:"):
+            return None
         with build_opener(ProxyHandler({})).open(address, timeout=3) as response:
-            if b"Modelogue" not in response.read():
-                return False
+            return known if b"Modelogue" in response.read() else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def reuse(place):
+    """Open the dashboard that is already running and return True, or return False."""
+    known = running()
+    if not known or known["build"] != build():
         return False
-    show(address, place)
+    show(known["address"], place)
     return True
 
 
-def retire():
-    """Ask a dashboard from another version to stop, so the new one gets its port. Return True if it agreed.
+def leave(address):
+    """Ask a dashboard to stop. Return True if it agreed, which those from before v0.14.23 cannot.
 
     Only the secret address identifies it. A process ID could belong to another program by now."""
+    request = Request(address + "quit", b"null", {"Origin": "/".join(address.split("/")[:3])})
     try:
-        known = json.loads(record().read_text(encoding="utf-8"))
-        address = known["address"]
-        if known["build"] == build() or not address.startswith("http://127.0.0.1:"):
-            return False
-        request = Request(address + "quit", b"null", {"Origin": "/".join(address.split("/")[:3])})
         with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
             return response.status == 204
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return False  # Not running, or older than v0.14.23.
+    except OSError:
+        return False
+
+
+def retire():
+    """Ask a dashboard from another version to stop, so the new one gets its port. Return True if it agreed."""
+    known = running()
+    return bool(known) and known["build"] != build() and leave(known["address"])
+
+
+def stop():
+    known = running()
+    if not known:
+        return "No dashboard is running"
+    if not leave(known["address"]):
+        raise ValueError("The dashboard that is running does not stop on request. Close its terminal instead")
+    return "Stopped the dashboard"
 
 
 def stop_when_unused(server, minutes=60, step=30):

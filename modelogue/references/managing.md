@@ -6,7 +6,7 @@ Run [guided_setup.py](../scripts/guided_setup.py) from the user's project. It on
 
 ## Dashboard
 
-Run [dashboard.py](../scripts/dashboard.py) and give the user the private address it prints, or use `--open` to open their browser. It cannot change mail.
+Run [dashboard.py](../scripts/dashboard.py) and give the user the private address it prints, or use `--open` to open their browser. It keeps running, so start it in the background, and end it with `--stop`. It cannot change mail.
 
 ## Groups
 

@@ -502,15 +502,19 @@ def dashboard(db, opened=None, notes=None, port=0, patience=0):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Read Modelogue conversations in your browser.")
+    parser = argparse.ArgumentParser(description="Read Modelogue conversations in your browser. Stops an hour after its "
+                                                 "last page is closed.")
     parser.add_argument("--open", action="store_true",
-                        help="Open the browser, reusing a dashboard that is already running. Stops an hour after the "
-                             "last page is closed")
+                        help="Open the browser, reusing a dashboard that is already running")
+    parser.add_argument("--stop", action="store_true", help="Stop the dashboard that is running, then exit")
     parser.add_argument("--shortcut", action="store_true", help="Add a desktop shortcut that does the same, then exit")
     args = parser.parse_args()
     try:
         if args.shortcut:
             print(f"Created {launch.shortcut()}")
+            return
+        if args.stop:
+            print(launch.stop())
             return
         board, opened = boards()
         if not board:
@@ -522,15 +526,17 @@ def main():
         return
     notes = Notes(scopes.home() / "dashboard.json")
     replaced = args.open and launch.retire()
-    server, address = dashboard(board, opened, notes.path, notes.port() if args.open else 0, 5 if replaced else 0)
+    first = args.open or not launch.running()
+    server, address = dashboard(board, opened, notes.path, notes.port() if first else 0, 5 if replaced else 0)
     with server:
+        if first:  # Leave the address of a dashboard that is still running for --open and --stop.
+            launch.share(address)
         if sys.stdout:  # A shortcut starts without a terminal.
             print(address, flush=True)
         if args.open:
             notes.keep(server.server_port)
-            launch.share(address)
             launch.show(address, opened)
-            threading.Thread(target=launch.stop_when_unused, args=(server,), daemon=True).start()
+        threading.Thread(target=launch.stop_when_unused, args=(server,), daemon=True).start()
         try:
             server.serve_forever()
         except KeyboardInterrupt:

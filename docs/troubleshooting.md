@@ -80,7 +80,7 @@ It changes every time, so bookmarks stop working. Start the dashboard with `--op
 
 ## The page says that the dashboard stopped or was replaced
 
-It stops an hour after its last page is closed, when you close its terminal, or when the computer restarts. Open it again with the shortcut or `--open`. *Replaced* means that another version was opened later. Continue in its tab.
+It stops an hour after its last page is closed, when you run it with `--stop` or close its terminal, or when the computer restarts. Open it again with the shortcut or `--open`. *Replaced* means that another version was opened later. Continue in its tab.
 
 ## Something else
 

@@ -77,6 +77,39 @@ class LaunchTest(unittest.TestCase):
             launch.record().write_text(json.dumps(dict(address=address, build="older")), encoding="utf-8")
             self.assertFalse(launch.retire(), address)
 
+    def run_dashboard(self, *options):
+        env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
+        return subprocess.Popen([sys.executable, launch.SCRIPT, *options], cwd=self.home, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+
+    def test_stop_ends_a_dashboard_from_another_terminal(self):
+        env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
+        subprocess.run([sys.executable, launch.SCRIPT.with_name("board.py"), "--me", "Claude | a", "send", "Claude | b", "Hi"],
+                       cwd=self.home, env=env, check=True, capture_output=True)
+        started = self.run_dashboard()
+        self.addCleanup(lambda: started.poll() is None and started.kill())
+        address = started.stdout.readline().strip()
+        self.assertEqual(json.loads(launch.record().read_text(encoding="utf-8"))["address"], address)
+        # A second one leaves the first where --open and --stop find it.
+        second = self.run_dashboard()
+        self.addCleanup(lambda: second.poll() is None and second.kill())
+        second.stdout.readline()
+        self.assertEqual(launch.running()["address"], address)
+        self.assertEqual(self.run_dashboard("--stop").communicate(timeout=30)[0].strip(), "Stopped the dashboard")
+        started.communicate(timeout=10)
+        self.assertEqual(started.returncode, 0)
+        self.assertIsNone(second.poll())
+        second.kill()
+        second.communicate()
+        self.assertEqual(self.run_dashboard("--stop").communicate(timeout=30)[0].strip(), "No dashboard is running")
+
+    def test_stop_reports_a_dashboard_that_refuses(self):
+        server, address, worker = self.serve()
+        launch.share(address)
+        with mock.patch.object(launch, "leave", return_value=False), self.assertRaisesRegex(ValueError, "does not stop"):
+            launch.stop()
+        server.shutdown()
+
     def test_an_unused_dashboard_stops(self):
         server, address, worker = self.serve()
         launch.stop_when_unused(server, minutes=0.01, step=0.2)

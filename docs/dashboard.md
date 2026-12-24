@@ -4,13 +4,13 @@
 
 ![Conversation list, transcript and token use in the dashboard, with example data](images/dashboard.png)
 
-Send at least one message first. Then run this from the Modelogue folder to open the dashboard in your browser.
+Send at least one message first. Then run this from your project, using the path to your download, to open the dashboard in your browser.
 
 ```text
-python modelogue/scripts/dashboard.py --open
+python /path/to/modelogue/modelogue/scripts/dashboard.py --open
 ```
 
-It stops an hour after you close its last page, or when you press Ctrl+C. To start it with a click from now on, run the same command with `--shortcut` instead. That adds *Modelogue* to your Windows desktop or Linux application menu, for the inbox of the folder you run it in. Delete the shortcut to undo it. Without an option, the command only prints the address.
+It stops an hour after you close its last page, when you press Ctrl+C, or when you run the same command with `--stop`. To start it with a click from now on, run the same command with `--shortcut` instead. That adds *Modelogue* to your Windows desktop or Linux application menu, for the inbox of the folder you run it in. Delete the shortcut to undo it. Without an option, the command only prints the address.
 
 After an update, `--open` replaces the dashboard that is still running, and its old page tells you so. The same happens when you open it from two different copies of Modelogue. A dashboard from before v0.14.23 cannot be replaced, so stop that one yourself.
 
