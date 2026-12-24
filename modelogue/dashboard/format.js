@@ -64,14 +64,18 @@ function format(text) {
     return box;
   }
   const lines = text.replace(/\r\n?/g,"\n").split("\n");
-  const item = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/, fence = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
-  const special = line => !line.trim() || item.test(line) || fence.test(line) || /^#{1,6}\s/.test(line) || /^\s*>/.test(line);
+  // Two neighboring parts of a pattern that both match spaces take minutes on a long run of them.
+  // So lines are trimmed first where spaces do not matter, and the s flag lets the last part match anything.
+  const item = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/s;
+  const fence = line => /^(`{3,}|~{3,})\s*([\w+#.-]*)$/.exec(line.trim());
+  const table = at => lines[at].includes("|") && /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?$/.test((lines[at+1] || "").trim());
+  const special = line => !line.trim() || item.test(line) || fence(line) || /^#{1,6}\s/.test(line) || /^\s*>/.test(line);
   let at = 0;
   while (at < lines.length) {
     const line = lines[at];
     let match;
     if (!line.trim()) at++;
-    else if ((match = fence.exec(line))) {
+    else if ((match = fence(line))) {
       const code = [];
       for (at++; at < lines.length && !(lines[at].trim().startsWith(match[1]) && !lines[at].trim().replace(/^[`~]+/,"")); at++) code.push(lines[at]);
       at++;
@@ -81,7 +85,7 @@ function format(text) {
       bar.classList.add("spread");
       block.append(bar,pre);
       box.append(block);
-    } else if ((match = /^(#{1,6})\s+(.*)$/.exec(line))) {
+    } else if ((match = /^(#{1,6})\s+(.*)$/s.exec(line))) {
       box.append(inline(el("p","title"),match[2]));
       at++;
     } else if (item.test(line)) {
@@ -100,20 +104,20 @@ function format(text) {
       const quote = [];
       for (; at < lines.length && /^\s*>/.test(lines[at]); at++) quote.push(lines[at].replace(/^\s*>\s?/,""));
       box.append(inline(el("blockquote"),quote.join("\n")));
-    } else if (line.includes("|") && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/.test(lines[at+1] || "")) {
-      const table = el("table"), wrap = el("div","wide");
+    } else if (table(at)) {
+      const grid = el("table"), wrap = el("div","wide");
       const add = (values, tag) => {
         const tr = el("tr");
         for (const value of values) tr.append(inline(el(tag),value));
-        table.append(tr);
+        grid.append(tr);
       };
       add(cells(line),"th");
       for (at += 2; at < lines.length && lines[at].includes("|"); at++) add(cells(lines[at]),"td");
-      wrap.append(table);
+      wrap.append(grid);
       box.append(wrap);
     } else {
       const words = [line];
-      for (at++; at < lines.length && !special(lines[at]); at++) words.push(lines[at]);
+      for (at++; at < lines.length && !special(lines[at]) && !table(at); at++) words.push(lines[at]);
       box.append(inline(el("p"),words.join("\n")));
     }
   }

@@ -125,7 +125,9 @@ def export(db, root):
     for item in items:
         reply = f", reply to #{item['reply_to']}" if item["reply_to"] else ""
         # Quoting every line keeps a message from passing for the heading of another one.
-        body = "\n".join(f"> {line}".rstrip() for line in item["body"].splitlines())
+        # Only these end a line in Markdown, so nothing else in the text changes.
+        lines = item["body"].replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        body = "\n".join(f"> {line}" if line else ">" for line in lines)
         parts.append(f"## {item['sender']} to {item['recipient']}\n\n#{item['id']}{reply}, {item['sent_utc']} UTC\n\n{body}")
     return "\n\n".join(parts) + "\n"
 

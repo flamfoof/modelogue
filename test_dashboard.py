@@ -226,6 +226,8 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(text.count("\n## "), 602)
         self.assertIn(f"## {B} to {A}\n\n#2, reply to #1, {sent(2)} UTC\n\n> one\n>\n> ## Claude | fake", text)
         self.assertRaises(ValueError, dashboard.export, self.db, 2)
+        self.db.execute("UPDATE messages SET body=? WHERE id=2", ("two  \r\n\x0c\u2028x\r# y\n",))
+        self.assertIn("\n\n> two  \n> \x0c\u2028x\n> # y\n>\n\n## ", dashboard.export(self.db, 1))
 
     def test_pinned_and_muted(self):
         self.interleave()

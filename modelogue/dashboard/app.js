@@ -105,6 +105,7 @@ function list() {
   else visible.sort((a,b) => b.pinned-a.pinned);
   $("total").textContent = visible.length;
   $("readAll").hidden = !all.some(isNew);
+  const focused = $("list").contains(document.activeElement) && document.activeElement.dataset.id;
   $("list").replaceChildren();
   if (!visible.length) $("list").append(el("p","empty","No matching conversations"));
   let heading;
@@ -141,6 +142,7 @@ function list() {
       else selectThread(t);
     };
     $("list").append(b);
+    if (focused === b.dataset.id) b.focus({preventScroll:true});
   }
 }
 function metric(label,n,max) {
@@ -216,7 +218,7 @@ async function save(t) {
     setTimeout(() => URL.revokeObjectURL(link.href),1000);
   } catch { online(false); }
 }
-function draw() {
+function heading() {
   const t = current;
   const store = el("button","action","Export");
   store.title = "Save the whole conversation as a Markdown file";
@@ -225,9 +227,13 @@ function draw() {
     toggle(t,"pinned",["Pin","Unpin"]),toggle(t,"muted",["Mute","Unmute"]),store);
   $("heading").replaceChildren(top,
     el("h1","",title(t)),el("p","sub",participants(t).join("  /  ")));
+}
+function draw() {
+  const t = current;
+  heading();
   $("messages").replaceChildren();
   for (const msg of page) {
-    if (fresh && msg.id > fresh && !$("fresh") && page[0].id <= fresh) {
+    if (fresh && msg.id > fresh && !$("fresh")) {
       const line = el("div","fresh","New");
       line.id = "fresh";
       line.setAttribute("role","separator");
@@ -309,6 +315,8 @@ async function selectThread(t, {older=false, from, to, keep=false}={}) {
     seen();
   } catch { online(false); version = ""; }
 }
+// What the open conversation shows. Redrawing it for anything else would drop the reader's selected text.
+const shows = t => JSON.stringify([t.last_id,t.count,t.waiting,t.report]);
 async function refresh(force=false) {
   if (busy) return;
   busy = true;
@@ -318,20 +326,23 @@ async function refresh(force=false) {
     if (place !== $("place").value) return;
     online(true);
     if (!data) return;
+    // Every write to the board changes the version, also when nobody sent anything.
+    const changed = JSON.stringify(data.threads) !== JSON.stringify(all);
     all = data.threads;
     version = data.version;
     const t = all.find(t => t.id === current?.id) || all.find(t => t.report?.stop === "running") || all[0];
     if (!t) {
       list();
       $("messages").replaceChildren(el("p","empty","Send a message to start a conversation."));
-    } else if (current?.id !== t.id || current.last_id !== t.last_id || force) {
+    } else if (current?.id !== t.id || shows(current) !== shows(t) || force) {
       const same = current?.id === t.id && page.length > 0;
       if (same && !fresh && t.last_id > current.last_id && !(t.id === opened && document.hasFocus())) fresh = current.last_id;
       await selectThread(t,same ? {from:page[0].id, keep:true} : {});
-    } else {
+    } else if (changed) {
+      const marked = current.pinned !== t.pinned || current.muted !== t.muted;
       current = t;
       list();
-      draw();
+      if (marked) heading();
     }
   } catch { online(false); }
   finally {
