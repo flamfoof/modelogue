@@ -20,6 +20,11 @@ function when(utc) {
   return date.toLocaleDateString([], {month:"short", day:"numeric",
     ...(date.getFullYear() !== now.getFullYear() && {year:"numeric"})})+", "+time;
 }
+function ago(utc) {
+  const minutes = Math.max(0,Math.round((Date.now()-new Date(utc.replace(" ","T")+"Z"))/6e4));
+  const [n,unit] = minutes < 60 ? [minutes,"minute"] : minutes < 2880 ? [Math.round(minutes/60),"hour"] : [Math.round(minutes/1440),"day"];
+  return "Waiting "+n+" "+unit+(n === 1 ? "" : "s");
+}
 function stamp(utc) {
   const time = el("time","",when(utc));
   time.dateTime = utc.replace(" ","T")+"Z";
@@ -75,9 +80,10 @@ function highlight(node) {
 // Leave out the marks of code and emphasis in the one-line preview.
 const plain = text => text.replace(/```\w*|[`*]{1,3}/g,"");
 function list() {
-  const visible = all.filter(t => (filter === "all" || filter === "unread" && (t.unread || t.id === opened) || filter === "runs" && t.report ||
+  const visible = all.filter(t => (filter === "all" || filter === "unread" && (t.unread || t.id === opened) || filter === "waiting" && t.waiting || filter === "runs" && t.report ||
     filter === "active" && t.report?.stop === "running") &&
     (found[t.id] || (participants(t).join(" ")+" #"+t.id).toLowerCase().includes(query())));
+  if (filter === "waiting") visible.sort((a,b) => a.waiting.since.localeCompare(b.waiting.since) || a.id-b.id);
   $("total").textContent = visible.length;
   $("readAll").hidden = !all.some(t => t.unread);
   $("list").replaceChildren();
@@ -90,6 +96,10 @@ function list() {
     const detail = row(stamp(t.updated_utc),el("span","","#"+t.id+" · "+t.count+" msg"));
     detail.classList.add("meta");
     if (t.report) line.append(badge(t));
+    if (filter === "waiting") {
+      detail.replaceChildren(el("span","",ago(t.waiting.since)+" for "+t.waiting.on.map(name => session(name)+" ("+agent(name)+")").join(", ")));
+      detail.title = t.waiting.on.join(", ");
+    }
     b.append(line,el("small","",participants(t).map(session).join(" / ")),detail);
     const match = found[t.id];
     if (match) detail.before(highlight(el("small","match",match.text)));

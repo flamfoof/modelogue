@@ -35,7 +35,7 @@ h2{font-size:16px;font-weight:650;letter-spacing:-.35px}
 input{width:100%;min-width:0;border:none;background:transparent}
 .search input:focus-visible{outline:none}
 #filters{gap:3px;padding:3px;background:var(--inset);border-radius:9px}
-#filters button{flex:1;font-size:12px;font-weight:600;padding:5px 4px;color:var(--muted);border-radius:7px}
+#filters button{flex:auto;font-size:12px;font-weight:600;padding:5px 4px;color:var(--muted);border-radius:7px}
 #filters [aria-pressed=true]{color:var(--text);background:var(--panel);box-shadow:0 1px 4px var(--shade)}
 #list,#scroll{overflow:auto;scrollbar-width:thin;flex:1;min-height:0}
 #list{padding-bottom:10px}

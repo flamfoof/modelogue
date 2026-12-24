@@ -49,7 +49,34 @@ def threads(db):
         for item in items:
             if item["id"] in groups:
                 item["members"] = groups[item["id"]]
+    waiting = unanswered(db, tables)
+    for item in items:
+        item["waiting"] = waiting.get(item["id"])
     return items
+
+
+def unanswered(db, tables):
+    """Return since when, and for whom, each conversation has mail that nobody has answered or acknowledged."""
+    pending = "SELECT id AS message_id, recipient AS address FROM messages WHERE handled_by IS NULL"
+    if "group_mail" in tables:
+        # A group message has a row for every member and counts for each one who has not handled it.
+        pending += """ AND id NOT IN (SELECT message_id FROM group_mail)
+            UNION ALL SELECT g.message_id, g.member FROM group_mail g JOIN messages m ON m.id=g.message_id
+            WHERE NOT coalesce(g.handled, 0) AND g.member != m.sender COLLATE NOCASE"""
+    hidden = "WHERE NOT EXISTS (SELECT 1 FROM hidden_mail h WHERE h.address=pending.address COLLATE NOCASE "              "AND h.message_id=m.id)" if "hidden_mail" in tables else ""
+    found = {}
+    for root, sent, address in db.execute(f"""
+            WITH RECURSIVE chain(root, id) AS (
+                SELECT id,id FROM messages WHERE reply_to IS NULL
+                UNION ALL
+                SELECT root,m.id FROM messages m JOIN chain c ON m.reply_to=c.id
+            ), pending AS ({pending})
+            SELECT root, m.sent_utc, pending.address FROM pending JOIN chain ON chain.id=message_id
+            JOIN messages m ON m.id=message_id {hidden} ORDER BY m.id"""):
+        item = found.setdefault(root, dict(since=sent, on=[]))
+        if address not in item["on"]:
+            item["on"].append(address)
+    return found
 
 
 def search(db, text, limit=500):
