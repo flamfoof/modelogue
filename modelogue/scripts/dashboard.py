@@ -60,6 +60,18 @@ def threads(db):
         for item in items:
             if item["id"] in shown:
                 item["shown"] = shown[item["id"]]
+    if "run_usage" in tables:
+        used = {}
+        for root, raw in db.execute("""WITH RECURSIVE chain(root, id) AS (
+                SELECT id,id FROM messages WHERE reply_to IS NULL
+                UNION ALL SELECT root,m.id FROM messages m JOIN chain c ON m.reply_to=c.id
+            ) SELECT root, usage FROM chain JOIN run_usage ON message_id=id"""):
+            total = used.setdefault(root, dict(input=0, cache_read=0, cache_write=0, output=0, answers=0))
+            for name, count in dict(json.loads(raw), answers=1).items():
+                total[name] += count
+        for item in items:
+            if item["id"] in used:
+                item["usage"] = used[item["id"]]
     waiting = unanswered(db, tables)
     for item in items:
         item["waiting"] = waiting.get(item["id"])
@@ -155,6 +167,8 @@ def messages(db, root, before=None, limit=100, start=None):
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='views'").fetchone():
         for item in items:
             mailboxes.add_views(db, item["sender"], [item])
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='via'").fetchone():
+        mailboxes.add_via(db, items)
     return items
 
 

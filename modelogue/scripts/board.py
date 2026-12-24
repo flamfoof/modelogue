@@ -2,6 +2,7 @@
 """On-demand local inboxes for named agent sessions."""
 import argparse
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from programs import check_arguments, command_line, find, protected
 # Longest answer wake --reply sends, and the longest conversation it still answers in.
 REPLY_LIMIT = 20_000
 REPLY_THREAD = 20
+CLIENTS = ("claude", "codex", "antigravity", "gemini", "opencode")
 
 
 def address(value):
@@ -44,8 +46,9 @@ def message_id(value):
 
 def compact_rows(messages):
     fields = ["id", "sender", "recipient", "reply_to", "handled_by", "body"]
-    if any("seen_by" in message for message in messages):
-        fields.insert(-1, "seen_by")
+    for extra in ("seen_by", "via"):
+        if any(extra in message for message in messages):
+            fields.insert(-1, extra)
     return [fields, *([message.get(key) for key in fields] for message in messages)] if messages else []
 
 
@@ -53,6 +56,15 @@ def render(result, compact):
     if not compact or not result:
         return json.dumps(result)
     return json.dumps(compact_rows(result), ensure_ascii=False, separators=(",", ":"))
+
+
+def other_client(me):
+    """Return the client whose shell runs this command, if the address names a different one.
+
+    This is a hint, not proof. An assistant that was started from another one's shell looks the same."""
+    found = [name for name, mark in (("Claude", "CLAUDECODE"), ("Codex", "CODEX_THREAD_ID")) if os.environ.get(mark)]
+    claimed = me.split(" | ")[0].lower()
+    return found[0] if len(found) == 1 and claimed in CLIENTS and claimed != found[0].lower() else None
 
 
 def load_tokenizer():
@@ -189,7 +201,9 @@ def run(db, args):
         address TEXT PRIMARY KEY COLLATE NOCASE, last_seen_utc TEXT NOT NULL,
         offline INTEGER NOT NULL)""")
     mailboxes.setup(db)
+    mailboxes.expire(db)
     if args.action in ("inboxes", "archive", "restore", "delete"):
+        db.commit()  # It starts its own transaction.
         if args.action == "delete" and args.confirm:
             result = mailboxes.manage(db, args)
             kept.forget(db, args.me)  # A chat that remembers the deleted mail must not continue.
@@ -228,16 +242,17 @@ def run(db, args):
             AND {mailboxes.among("address", mine)} AND {mailboxes.among("peer", views)}""",
             (args.action, *mine, *views)).fetchone()[0] or 0
     if args.action == "history":
-        return mailboxes.add_views(db, args.me, history(db, args, inboxes))
+        return mailboxes.add_via(db, mailboxes.add_views(db, args.me, history(db, args, inboxes)))
     if args.action == "wake":
         peers = mailboxes.names(db, args.peer)
         return [dict(row) for row in db.execute(f"""
             SELECT * FROM messages WHERE recipient = ? AND {mailboxes.among("sender", peers)}
-            AND handled_by IS NULL AND id > ?
+            AND handled_by IS NULL AND (id > ? OR id IN {mailboxes.RETURNED})
             AND id NOT IN (SELECT message_id FROM hidden_mail WHERE address=?) ORDER BY id LIMIT 1""",
-            (args.me, *peers, args.after, args.me))]
+            (args.me, *peers, args.after, mailboxes.reader(args), args.me))]
     if args.action == "inbox":
-        return mailboxes.pending(db, args.me, args.after or 0, args.limit, args.peer)
+        return mailboxes.add_via(db, mailboxes.pending(db, args.me, args.after or 0, args.limit, args.peer,
+                                                      mailboxes.reader(args) if args.new else None))
 
     if args.action != "ack" and not args.body.strip():
         raise ValueError("Empty message")
@@ -250,22 +265,30 @@ def run(db, args):
                            (args.me, args.id)).fetchone()
         if getattr(args, "undo", False):
             return unclaim(db, args, group)
+        hours = getattr(args, "hours", None)
+        if hours is not None and not 1 <= hours <= mailboxes.MOST_HOURS:
+            raise ValueError(f"--for takes between 1 and {mailboxes.MOST_HOURS} hours")
         if group:
+            if hours is not None:
+                raise ValueError("--for does not work in a group, where each member handles their own copy")
             db.execute("UPDATE group_mail SET handled=1 WHERE member=? AND message_id=?", (args.me, args.id))
             if args.action == "ack":
                 return {"id": args.id, "handled_by": args.me}
             return mailboxes.group_post(db, args, mailboxes.members(db, args.id), group[0])
         # Claim and reply in one transaction so two sessions cannot both win.
-        changed = db.execute("""
+        mine = mailboxes.names(db, args.me)
+        to_me = mailboxes.among("recipient", [*mine, inboxes[1]])
+        changed = db.execute(f"""
             UPDATE messages SET handled_by = ?
-            WHERE id = ? AND recipient IN (?, ?)
-            AND (handled_by IS NULL OR handled_by = ? COLLATE NOCASE)
-            """, (args.me, args.id, *inboxes, args.me))
+            WHERE id = ? AND {to_me}
+            AND (handled_by IS NULL OR {mailboxes.among("handled_by", mine)})
+            """, (args.me, args.id, *mine, inboxes[1], *mine))
         if not changed.rowcount:
-            row = db.execute("SELECT handled_by FROM messages WHERE id = ? AND recipient IN (?, ?)",
-                             (args.id, *inboxes)).fetchone()
+            row = db.execute(f"SELECT handled_by FROM messages WHERE id = ? AND {to_me}",
+                             (args.id, *mine, inboxes[1])).fetchone()
             raise ValueError(f"#{args.id} is already claimed by {row[0]}" if row else
                              f"#{args.id} is missing or addressed elsewhere")
+        mailboxes.limit_claim(db, args.me, args.id, hours)
         if args.action == "ack":
             return {"id": args.id, "handled_by": args.me}
         args.to = db.execute("SELECT sender FROM messages WHERE id = ?", (args.id,)).fetchone()[0]
@@ -299,10 +322,9 @@ def unclaim(db, args, group):
         raise ValueError(f"#{args.id} was already answered in #{answer[0]}")
     if group:
         db.execute("UPDATE group_mail SET handled=0 WHERE member=? AND message_id=?", (args.me, args.id))
+        db.execute("DELETE FROM via WHERE address=? AND message_id=?", (args.me, args.id))
     else:
-        # A rename moved only mail that was pending at the time.
-        db.execute("UPDATE messages SET handled_by = NULL, recipient = ? WHERE id = ?",
-                   (mailboxes.current(db, recipient), args.id))
+        mailboxes.release(db, args.id)
     return {"id": args.id, "handled_by": None}
 
 
@@ -346,6 +368,9 @@ def perform(db, args):
     wanted = getattr(args, "to", None)
     with db:
         result = run(db, args)
+        if getattr(args, "via", None) and args.action in ("send", "reply", "ack") and not getattr(args, "undo", False):
+            db.executemany("INSERT OR REPLACE INTO via VALUES (?, ?, ?)",
+                           [(number, args.me, args.via) for number in (result.get("queued"), getattr(args, "id", None)) if number])
         if args.action == "send":
             note = mailboxes.unused(db, args.me, [args.to, *(getattr(args, "cc", None) or [])])
             if wanted != args.to:
@@ -374,6 +399,10 @@ def save_progress(db, args, result):
     if not args.new or not result:
         return
     with db:
+        if args.action in ("inbox", "wake"):
+            db.executemany("""INSERT OR IGNORE INTO returned
+                SELECT message_id, ? FROM returned WHERE message_id=? AND reader=''""",
+                [(mailboxes.reader(args), row["id"]) for row in result])
         if args.track_peer:
             db.executemany("INSERT OR IGNORE INTO peer_reads VALUES (?, ?, ?)",
                            [(args.me, args.peer, row["id"]) for row in result])
@@ -409,9 +438,12 @@ def deliver(db, args, program, result):
                              f"command. Message #{message['id']} stays in the inbox.")
     if args.keep is not None:
         chat, options, message = kept.open_chat(db, args.me, args.peer, message, args.keep, program, arguments)
+        before = kept.usage(chat)
     # The local operator chooses argv. Only stdin contains peer data.
     child = subprocess.run(command_line([program, *options, *arguments]), env=protected(),
                            input=json.dumps(message).encode(), stdout=subprocess.PIPE if args.reply else None)
+    if args.keep is not None:
+        kept.record_usage(db, message["id"], before, kept.usage(chat))
     if args.reply:
         sys.stdout.buffer.write(child.stdout)
         sys.stdout.buffer.flush()
@@ -440,7 +472,8 @@ def answer(db, args, number, body):
                              (args.me, number)).rowcount
     if not claimed:
         raise SystemExit(f"Message #{number} was already handled, so the output was not sent.")
-    sent = perform(db, argparse.Namespace(action="reply", me=args.me, id=number, body=body, new=False, wait=None))
+    sent = perform(db, argparse.Namespace(action="reply", me=args.me, id=number, body=body, new=False, wait=None,
+                                          via=getattr(args, "via", None)))
     print(f"Sent as #{sent['queued']} to {sent['to']}.", file=sys.stderr)
 
 
@@ -534,7 +567,10 @@ def main():
     send.add_argument("--alert", action="store_true", help="Alert the other chat, and this one when it answers")
     ack = actions.add_parser("ack", help="Mark a message handled, or claim one in a shared inbox")
     ack.add_argument("id", type=message_id)
-    ack.add_argument("--undo", action="store_true", help="Make it pending again, for its sender or whoever claimed it")
+    ending = ack.add_mutually_exclusive_group()
+    ending.add_argument("--undo", action="store_true", help="Make it pending again, for its sender or whoever claimed it")
+    ending.add_argument("--for", dest="hours", type=int, metavar="HOURS",
+                        help="Claim it for this long only. It is pending again afterwards, unless you reply or ack")
     reply = actions.add_parser("reply")
     reply.add_argument("id", type=message_id)
     reply.add_argument("body", help="The message, or - to read it from standard input")
@@ -543,6 +579,7 @@ def main():
     for command in (send, reply, inbox, past):
         command.add_argument("--tokens", action="store_true", help="Report o200k_base body or page tokens on stderr")
     args = parser.parse_args()
+    args.via = other_client(args.me)
     try:
         if args.action in ("send", "reply") and args.body == "-":
             # Text from standard input needs no quoting. PowerShell may add a byte order mark.

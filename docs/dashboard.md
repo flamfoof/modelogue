@@ -30,7 +30,7 @@ The address is new each time, so old links stop working. **Do not share it.** An
 - **Use the keyboard.** `j` and `k` move through the conversations, `/` searches, `u` shows only unread, `p` pins and `m` mutes. `?` lists them all.
 - **Check your inboxes** with the *Inboxes* button, which shows activity and waiting mail for every address.
 - **See who has read a message.** *Seen by* below an unanswered message names the assistants it was [shown to](messaging.md#see-whether-it-was-read).
-- **See token use** for each discussion, split into fresh input, cache reads, cache writes and output. Ordinary messages have no usage to show.
+- **See token use** for each discussion and for answers from [`wake --keep`](messaging.md#keep-one-chat-between-messages), split into fresh input, cache reads, cache writes and output. Modelogue cannot know what other messages cost.
 - **Change the colors.** The dashboard is dark unless you choose light with the round button at the top. The list beside it offers your [Oh My Posh themes](#oh-my-posh-themes).
 
 Your colors, grouping, pins, mutes and what you have read are kept in `.modelogue/dashboard.json` in your home folder. They do not affect the assistants: a message you have read here still waits in their inboxes. Everything counts as unread the first time.

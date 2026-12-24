@@ -161,6 +161,16 @@ class DashboardTest(unittest.TestCase):
         self.db.execute("UPDATE messages SET handled_by=?", (B,))
         self.assertEqual((marks(), "shown" in dashboard.threads(self.db)[0]), ([None], False))  # Nothing to redraw.
 
+    def test_usage_of_automatic_answers(self):
+        self.interleave()
+        self.assertNotIn("usage", dashboard.threads(self.db)[0])
+        self.db.execute("CREATE TABLE run_usage (message_id INTEGER PRIMARY KEY, usage TEXT)")
+        self.db.executemany("INSERT INTO run_usage VALUES (?, ?)", [
+            (n, json.dumps(dict(input=1, cache_read=10, cache_write=5, output=n))) for n in (1, 3, 2)])
+        used = {item["id"]: item.get("usage") for item in dashboard.threads(self.db)}
+        self.assertEqual(used, {1: dict(input=2, cache_read=20, cache_write=10, output=4, answers=2),
+                                2: dict(input=1, cache_read=10, cache_write=5, output=2, answers=1)})
+
     def test_unknown_root(self):
         self.interleave()
         self.assertEqual(dashboard.messages(self.db, 99), [])

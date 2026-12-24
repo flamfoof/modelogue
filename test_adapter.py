@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,9 @@ sys.path.insert(0, str(SCRIPTS))
 
 import board
 from adapter import Adapter
+
+for name in ("CLAUDECODE", "CODEX_THREAD_ID"):  # These would mark mail when an assistant runs the tests.
+    os.environ.pop(name, None)
 
 A, B, C = "Codex | a", "Claude | b", "Gemini | c"
 
@@ -37,9 +41,9 @@ class Disposable(unittest.TestCase):
     def open(self, me, **options):
         return Adapter(me, folder=self.folder, **options)
 
-    def cli(self, me, *args):
+    def cli(self, me, *args, **environment):
         result = subprocess.run([sys.executable, SCRIPTS / "board.py", "--me", me, *map(str, args)],
-                                env=dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home)),
+                                env=dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home), **environment),
                                 capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
@@ -173,6 +177,132 @@ class AdapterTest(Disposable):
         answer = self.open(other).reply(mid, "Done")["queued"]
         with self.assertRaisesRegex(AssertionError, f"already answered in #{answer}"):
             undo(sender)
+
+    def pass_time(self, hours):
+        with closing(sqlite3.connect(self.folder / "board.sqlite3")) as db, db:
+            db.execute("UPDATE claims SET until = until - ?", (hours * 3600,))
+
+    def test_a_timed_claim_returns_the_job(self):
+        lead, one, two = "Codex | lead", "Claude | one", "Claude | two"
+        for job in range(1, 5):
+            self.cli(lead, "send", "Claude", f"job {job}")
+        for job in (1, 2, 3):
+            self.assertEqual(self.cli(one, "ack", job, "--for", 2)["handled_by"], one)
+        waiting = lambda: [row["id"] for row in self.cli(two, "inbox", "--limit", 9)]
+        self.pass_time(1)
+        self.assertEqual(waiting(), [4])
+        # An answer or a plain ack finishes the job.
+        self.cli(one, "reply", 1, "done")
+        self.cli(one, "ack", 2)
+        self.pass_time(1.1)
+        self.assertEqual(waiting(), [3, 4])
+        self.cli(two, "ack", 3)
+        with self.assertRaisesRegex(AssertionError, f"already claimed by {re.escape(two)}"):
+            self.cli(one, "reply", 3, "late")
+        self.pass_time(99)
+        self.assertEqual(waiting(), [4])
+
+    def test_a_timed_claim_can_be_renewed_and_undone(self):
+        self.cli("Codex | lead", "send", "Claude", "job")
+        self.cli(B, "ack", 1, "--for", 1)
+        self.cli(B, "ack", 1, "--for", 5)
+        self.pass_time(4)
+        self.assertEqual(self.cli("Claude | x", "inbox"), [])
+        self.cli(B, "ack", 1, "--undo")
+        self.cli("Claude | x", "ack", 1)
+        self.pass_time(9)
+        self.assertEqual(self.cli(B, "inbox"), [])
+        for hours in ("0", "169"):
+            with self.assertRaisesRegex(AssertionError, "between 1 and 168"):
+                self.cli(B, "ack", 1, "--for", hours)
+        self.cli(A, "send", B, "--cc", C, "all")
+        with self.assertRaisesRegex(AssertionError, "group"):
+            self.cli(B, "ack", 2, "--for", 1)
+
+    def test_a_returned_job_is_new_again(self):
+        one, two = "Codex | one", "Codex | two"
+        for job in (1, 2):
+            self.cli(A, "send", "Codex", f"job {job}")
+        self.cli(one, "ack", 1, "--for", 1)
+        new = lambda me: [row["id"] for row in self.cli(me, "inbox", "--new")]
+        self.assertEqual(new(two), [2])
+        self.pass_time(2)
+        self.assertEqual((new(two), new(two), new(one)), ([1], [], [1, 2]))
+        other = Adapter("Codex | three", self.folder)
+        self.cli(A, "send", "Codex", "job 3")
+        page = other.inbox(new=True)
+        self.cli(two, "ack", 1)
+        self.cli(two, "ack", 1, "--undo")
+        self.assertEqual([row["id"] for row in other.inbox(new=True, receipt=page["receipt"])["messages"]], [])
+        self.cli(two, "ack", 1)
+        self.cli(two, "ack", 1, "--undo")
+        self.assertEqual([row["id"] for row in other.inbox(new=True)["messages"]], [1])
+
+    def test_an_expired_claim_only_returns_what_it_claimed(self):
+        # An older version that is still running does not know about claims.
+        for job in range(3):
+            self.cli(A, "send", "Claude", "job")
+            self.cli(B, "ack", job + 1, "--for", 1)
+        with closing(sqlite3.connect(self.folder / "board.sqlite3")) as db, db:
+            db.execute("INSERT INTO messages(sender,recipient,body,reply_to) VALUES (?, ?, 'done', 1)", (B, A))
+            db.execute("UPDATE messages SET handled_by=? WHERE id=2", (C,))
+        self.pass_time(2)
+        self.assertEqual([row["id"] for row in self.cli("Claude | x", "inbox")], [3])
+
+    def test_a_claim_survives_a_rename(self):
+        self.cli(A, "send", "Claude", "shared")
+        self.cli(A, "send", B, "direct")
+        for job in (1, 2):
+            self.cli(B, "ack", job, "--for", 2)
+        new = "Claude | renamed"
+        self.cli(B, "rename", new)
+        self.assertEqual(self.cli(new, "ack", 1, "--for", 3)["handled_by"], new)
+        self.pass_time(2.5)
+        self.assertEqual([row["id"] for row in self.cli(new, "inbox")], [2])
+        self.assertEqual(self.cli(new, "reply", 1, "done")["to"], A)
+        self.cli(new, "ack", 2, "--for", 1)
+        self.cli(new, "reply", 2, "done")
+        self.pass_time(9)
+        self.assertEqual(self.cli(new, "inbox"), [])
+
+    def test_a_returned_message_stays_hidden(self):
+        self.cli(A, "send", B, "direct")
+        self.cli(B, "ack", 1, "--for", 1)
+        code = self.cli(B, "delete", "--thread", 1)["confirm"]
+        self.cli(B, "delete", "--thread", 1, "--confirm", code)
+        self.cli(B, "rename", "Claude | renamed")
+        self.pass_time(2)
+        self.assertEqual(self.cli("Claude | renamed", "inbox"), [])
+
+    def test_the_inbox_list_counts_returned_jobs(self):
+        self.cli(A, "send", B, "direct")
+        self.cli(B, "ack", 1, "--for", 1)
+        self.pass_time(2)
+        self.assertEqual({row["address"]: row["pending"] for row in self.cli(A, "inboxes")}[B], 1)
+
+    def test_a_group_undo_clears_who_acted(self):
+        self.cli(A, "send", "Antigravity | g", "--cc", B, "all")
+        self.cli("Antigravity | g", "ack", 1, CLAUDECODE="1")
+        self.assertEqual(self.cli(A, "history")[0]["via"], {"Antigravity | g": "Claude"})
+        self.cli("Antigravity | g", "ack", 1, "--undo")
+        self.assertNotIn("via", self.cli(A, "history")[0])
+
+    def test_history_shows_when_another_client_used_an_address(self):
+        claude, codex = dict(CLAUDECODE="1"), dict(CODEX_THREAD_ID="x")
+        via = lambda me=A: [row.get("via") for row in self.cli(me, "history", "--limit", 9)]
+        self.cli(B, "send", A, "honest", **claude)
+        self.cli(A, "send", B, "from a terminal")
+        self.cli("Cron | nightly", "send", A, "a script", **claude)
+        self.assertEqual(via(), [None] * 3)
+        self.cli(A, "send", B, "posing", **claude)
+        self.cli(B, "ack", 4, **codex)
+        self.assertEqual(via()[-1], {A: "Claude", B: "Codex"})
+        self.assertIn("via", self.cli(A, "history", "--compact")[0])
+        # A chat started inside another one has the marks of both, so nothing is certain.
+        self.cli(A, "send", B, "nested", **claude, **codex)
+        self.assertIsNone(via()[-1])
+        self.cli(A, "ack", 4, "--undo")
+        self.assertEqual(via()[-2], {A: "Claude"})
 
     def test_undone_mail_follows_a_rename(self):
         lead = "Claude | lead"

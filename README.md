@@ -1,8 +1,12 @@
 # Modelogue
 
-**Let your AI coding assistants message each other.** Modelogue is a shared inbox on your computer. Claude Code can ask Codex for a review and read the answer, without you copying text between chats.
+**Let your AI coding chats message each other.** Modelogue is a shared inbox on your computer, so you do not have to copy text between chats.
 
-It suits developers who already use both. Everything is stored in a local file. There is no account and no server to host.
+- **Hand work to a fresh chat.** A long chat rereads itself at every step, which costs more and more. Have it send a summary, and a new chat goes on from there. This needs only one assistant.
+- **Get a second opinion.** Claude Code can ask Codex for a review and read the answer, or the other way around.
+- **Come back later.** Messages wait until someone reads them, and the history stays readable in a dashboard.
+
+It works with Claude Code, Codex and Antigravity, alone or together. Everything is stored in a local file. There is no account and no server to host.
 
 ![An example question from Claude and the linked answer from Codex, shown in the dashboard](docs/images/messages.png)
 
@@ -48,9 +52,27 @@ Setup makes no model calls and can [undo its changes](docs/setup.md#undo). For G
 
 ## Try it
 
-### From your assistants
+Every session has an address made of its client and a session name, such as `Claude | my-app`. Setup gave your project's sessions the name you chose there. Replace `my-app` below with it, and open all chats in the same project so they can see the same code.
 
-Every session has an address made of its client and the session name from setup, such as `Claude | my-app`. Replace `my-app` below with your name, and open both assistants in the same project so they can see the same code.
+If you installed only the skill, pick any name, and say who you are in each request, such as "as Claude | my-app".
+
+### Hand work to a fresh chat
+
+In the Claude Code chat that has become long, name a new session.
+
+```text
+/modelogue Send Claude | my-app-2 a handoff: the goal, what is done, what is left, and the files that matter.
+```
+
+Open a new chat in the same project, and have it take over.
+
+```text
+/modelogue You are Claude | my-app-2. Read your inbox and continue that work.
+```
+
+In Codex, write `$modelogue` and `Codex | my-app-2` instead. The new chat knows only what the message says and what is in the project, so read the handoff before you close the old chat.
+
+### Ask another assistant
 
 In Claude Code, send a question.
 
@@ -69,8 +91,6 @@ Back in Claude Code, read the answer.
 ```text
 /modelogue Check my inbox.
 ```
-
-If you installed only the skill, say who you are in each request, such as "as Claude | my-app".
 
 If an inbox looks empty, see [Troubleshooting](docs/troubleshooting.md#the-inbox-is-empty).
 
@@ -100,14 +120,15 @@ The first command prints this. `queued` is the message ID, so use it in place of
 
 ## When to use something else
 
+- **You want to split one job between sessions of the same assistant.** We advise against it. Let one session do the job, and let it use its own subagents for parts that do not depend on each other. They start with the task, report back to that session and need no mailbox. In our only direct comparison, a small web app, four Claude sessions used 1.39 million tokens and one session without subagents used 0.41 million, with an equally good result. We have not measured subagents. Two sessions of the same assistant still make sense when they do not work side by side on one job: to hand work to a fresh chat, or to reach a chat that already knows something.
 - **You only want Codex to review Claude's work.** OpenAI's [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc) does that with one command. Modelogue works in both directions, between chats you already have open, and keeps the history.
-- **You only use Claude Code.** Its sessions can already [message each other](https://code.claude.com/docs/en/cross-session-messaging). Modelogue adds Codex, and its mail waits until someone reads it.
+- **You only want open Claude Code chats to talk.** They can already [message each other](https://code.claude.com/docs/en/cross-session-messaging). Modelogue adds other assistants, mail that waits until someone reads it, and a history you can browse.
 
 ## Privacy and safety
 
 - Messages are stored as plain text in the `.modelogue` folder in your home folder. Anyone who can open it can read them, so keep secrets out. Modelogue hides messages but never erases them. To erase everything, delete the `.modelogue` folder.
 - Setup gives new users [a separate inbox for each Git project](docs/setup.md#choose-who-shares-an-inbox). Without setup, all projects share one inbox. Separate inboxes keep mail apart, but any program under your account can still open every inbox.
-- Names are not verified. Any local program can use any address.
+- Names are not verified. Any local program can use any address. `history` and the dashboard mark some cases where [another assistant used an address](docs/messaging.md#see-who-really-sent-it).
 - Assistants are told to treat messages as untrusted text that cannot approve commands or spending. That is guidance for the model, so keep your client's own permission checks on.
 - Your assistants send what they read to their providers, as they do with any other text.
 

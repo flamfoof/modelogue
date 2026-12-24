@@ -4,7 +4,10 @@ import difflib
 import hashlib
 import json
 import sqlite3
+import time
 from contextlib import closing
+
+MOST_HOURS = 168
 
 
 def setup(db):
@@ -20,6 +23,14 @@ def setup(db):
         PRIMARY KEY(address, message_id)) WITHOUT ROWID""")
     db.execute("""CREATE TABLE IF NOT EXISTS views (
         message_id INTEGER, address TEXT COLLATE NOCASE, seen_utc TEXT NOT NULL,
+        PRIMARY KEY(message_id, address)) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE IF NOT EXISTS claims (
+        message_id INTEGER PRIMARY KEY, claimer TEXT NOT NULL, until REAL NOT NULL)""")
+    # A message that became pending again has a row without a reader, and one for each reader it was shown to since.
+    db.execute("""CREATE TABLE IF NOT EXISTS returned (
+        message_id INTEGER, reader TEXT COLLATE NOCASE, PRIMARY KEY(message_id, reader)) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE IF NOT EXISTS via (
+        message_id INTEGER, address TEXT COLLATE NOCASE, client TEXT NOT NULL,
         PRIMARY KEY(message_id, address)) WITHOUT ROWID""")
     db.execute("""CREATE TABLE IF NOT EXISTS renames (
         old TEXT PRIMARY KEY COLLATE NOCASE, new TEXT NOT NULL COLLATE NOCASE)""")
@@ -115,6 +126,65 @@ def add_views(db, me, rows):
     return rows
 
 
+def add_via(db, rows):
+    """Add which client really ran the command for an address, where it was a different one."""
+    for row in rows:
+        found = dict(db.execute("SELECT address, client FROM via WHERE message_id=?", (row["id"],)).fetchall())
+        if found:
+            row["via"] = found
+    return rows
+
+
+def release(db, number):
+    """Make a claimed message pending again."""
+    sender, recipient = db.execute("SELECT sender, recipient FROM messages WHERE id=?", (number,)).fetchone()
+    # A rename moved only mail that was pending at the time, and leaves hidden mail behind.
+    if not db.execute("SELECT 1 FROM hidden_mail WHERE address=? AND message_id=?", (recipient, number)).fetchone():
+        recipient = current(db, recipient)
+    db.execute("UPDATE messages SET handled_by=NULL, recipient=? WHERE id=?", (recipient, number))
+    db.execute("DELETE FROM claims WHERE message_id=?", (number,))
+    db.execute("DELETE FROM returned WHERE message_id=?", (number,))
+    db.execute("INSERT INTO returned VALUES (?, '')", (number,))
+    db.execute("DELETE FROM via WHERE message_id=? AND address!=?", (number, sender))
+
+
+def expire(db):
+    """Release every claim whose time is over."""
+    due = "SELECT message_id, claimer FROM claims WHERE until <= ?"
+    if not db.execute(due, (time.time(),)).fetchone():
+        return
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    for number, claimer in db.execute(due, (time.time(),)).fetchall():
+        # An older version that is still running changes messages without updating claims.
+        row = db.execute("""SELECT handled_by FROM messages WHERE id=:id
+            AND NOT EXISTS (SELECT 1 FROM messages WHERE reply_to=:id)""", dict(id=number)).fetchone()
+        if row and row[0] and current(db, row[0]).lower() == current(db, claimer).lower():
+            release(db, number)
+        else:
+            db.execute("DELETE FROM claims WHERE message_id=?", (number,))
+
+
+RETURNED = """(SELECT message_id FROM returned WHERE reader='' AND message_id NOT IN
+    (SELECT message_id FROM returned WHERE reader=?))"""
+
+
+def reader(args):
+    # wake and inbox keep separate places in the same mail.
+    return f"{args.action} {args.me}"
+
+
+def limit_claim(db, me, number, hours):
+    """End this session's claim after some hours, or never."""
+    db.execute("DELETE FROM claims WHERE message_id=?", (number,))
+    if hours is None:
+        return
+    answer = db.execute("SELECT id FROM messages WHERE reply_to=?", (number,)).fetchone()
+    if answer:
+        raise ValueError(f"#{number} was already answered in #{answer[0]}")
+    db.execute("INSERT INTO claims VALUES (?, ?, ?)", (number, me, time.time() + hours * 3600))
+
+
 def members(db, mid):
     return [r[0] for r in db.execute("SELECT member FROM group_mail WHERE message_id=?", (mid,))]
 
@@ -163,10 +233,15 @@ def sent_by(db, peer):
     return f" AND {among('sender', senders)}" if peer else "", senders
 
 
-def pending(db, me, after, limit, peer=None):
+def pending(db, me, after, limit, peer=None, again=None):
+    """Return unhandled mail after an ID. With a reader in again, add what was returned since it last looked."""
     only, senders = sent_by(db, peer)
-    return [dict(row) for row in db.execute("SELECT *" + PENDING + only + " ORDER BY id LIMIT ?",
-                                          (*pending_ids(me, after), *senders, limit))]
+    query = "SELECT *" + PENDING + only
+    rows = db.execute(query + " ORDER BY id LIMIT ?", (*pending_ids(me, after), *senders, limit)).fetchall()
+    if again:
+        rows += db.execute(f"{query} AND id <= ? AND id IN {RETURNED} ORDER BY id LIMIT ?",
+                           (*pending_ids(me, 0), *senders, after, again, limit)).fetchall()
+    return sorted(map(dict, rows), key=lambda row: row["id"])[:limit]
 
 
 def waiting(db, me, after, peer=None):

@@ -158,37 +158,48 @@ function metric(label,n,max) {
   wrap.append(r,track);
   return wrap;
 }
-function stats(report) {
+function ring(card, sums, total = Object.values(sums).reduce((sum,n) => sum+n,0)) {
+  const shape = el("div","ring"), center = el("div");
+  center.append(el("strong","",fmt(total)),el("small","","Provider tokens"));
+  shape.append(center);
+  card.append(shape);
+  const segments = [];
+  let angle = 0;
+  for (const [key,label,color] of [["input","Fresh input","var(--chart-input)"],["cache_read","Cache read","var(--chart-read)"],
+      ["cache_write","Cache write","var(--chart-write)"],["output","Output","var(--chart-output)"]]) {
+    const end = angle + 360*sums[key]/(total || 1);
+    segments.push(color+" "+angle+"deg "+end+"deg");
+    angle = end;
+    const dot = el("i");
+    dot.style.background = color;
+    const item = row(dot, el("span","",label), el("strong","",fmt(sums[key])));
+    item.classList.add("legend");
+    card.append(item);
+  }
+  shape.style.background = total ? "conic-gradient("+segments.join(",")+")" : "var(--track)";
+}
+function stats(report, used) {
   const usage = el("div","card"), limits = el("div","card");
   usage.append(el("h2","","Token usage"));
   $("stats").replaceChildren(usage);
   if (!report) {
-    usage.append(el("p","note","No usage report for this thread. New autonomous conversations record usage per turn."));
+    if (used) {
+      const {answers,...sums} = used;
+      ring(usage,sums);
+      usage.append(el("p","note","For "+answers+(answers === 1 ? " automatic answer" : " automatic answers")+
+        " in a kept chat. Other work on this conversation is not counted."));
+    } else usage.append(el("p","note","Not known for this conversation. Discussions and wake --keep record it."));
     const info = el("div","card");
     info.append(el("h2","","Participants"),...participants(current).map(name => el("p","note person",name)));
     $("stats").append(info);
     return;
   }
   const total = report.usage_tokens;
-  const ring = el("div","ring"), center = el("div");
-  center.append(el("strong","",fmt(total)),el("small","","Provider tokens"));
-  ring.append(center);
-  usage.append(ring);
-  const segments = [];
-  let angle = 0;
-  for (const [key,label,color] of [["input","Fresh input","var(--chart-input)"],["cache_read","Cache read","var(--chart-read)"],
-      ["cache_write","Cache write","var(--chart-write)"],["output","Output","var(--chart-output)"]]) {
-    const n = report.turns.reduce((sum,t) => sum+(t.usage?.[key] || 0),0);
-    const end = angle + 360*n/(total || 1);
-    segments.push(color+" "+angle+"deg "+end+"deg");
-    angle = end;
-    const dot = el("i");
-    dot.style.background = color;
-    const item = row(dot, el("span","",label), el("strong","",fmt(n)));
-    item.classList.add("legend");
-    usage.append(item);
+  const sums = {};
+  for (const key of ["input","cache_read","cache_write","output"]) {
+    sums[key] = report.turns.reduce((sum,t) => sum+(t.usage?.[key] || 0),0);
   }
-  ring.style.background = total ? "conic-gradient("+segments.join(",")+")" : "var(--track)";
+  ring(usage,sums,total);
   usage.append(el("p","note",report.usage_complete ?
     "Cache reads reuse earlier input. Provider rates vary." : "Partial usage. A turn did not report its token count."));
   limits.append(el("h2","","Run limits"),metric("Turns",report.turns.length,report.turn_limit),
@@ -266,6 +277,9 @@ function draw() {
     }
     if (!t.members && !msg.handled_by) meta.push("Pending");
     if (msg.seen_by) meta.push("Seen by "+msg.seen_by.join(", "));
+    for (const [name,client] of Object.entries(msg.via || {})) {
+      meta.push((name.toLowerCase() === msg.sender.toLowerCase() ? "Sent" : "Handled as "+name)+" from a "+client+" shell");
+    }
     const foot = row(el("div","meta",meta.join("  ·  ")),copyButton(msg.body));
     const source = el("button","copy",sources.has(msg.id) ? "Formatted" : "Source");
     source.title = "Switch between the formatted message and exactly what was sent";
@@ -284,7 +298,7 @@ function draw() {
   }
   $("older").hidden = page.length >= t.count;
   $("shown").textContent = page.length+" of "+t.count+" messages";
-  stats(t.report);
+  stats(t.report,t.usage);
 }
 async function get(route, body) {
   const place = $("place").value;
@@ -343,7 +357,7 @@ async function selectThread(t, {older=false, from, to, keep=false}={}) {
   } catch { online(false); version = ""; }
 }
 // What the open conversation shows. Redrawing it for anything else would drop the reader's selected text.
-const shows = t => JSON.stringify([t.last_id,t.pending,t.shown,t.report]);
+const shows = t => JSON.stringify([t.last_id,t.pending,t.shown,t.report,t.usage]);
 async function refresh(force=false) {
   if (busy) return;
   busy = true;

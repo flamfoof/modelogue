@@ -127,6 +127,14 @@ with open(os.environ["CALLS"], "a", encoding="utf-8") as log:
     log.write(json.dumps([sys.argv[1:], json.loads(sys.stdin.buffer.read())]) + "\\n")
 if os.environ.get("ANSWER"):
     subprocess.run([sys.executable, *json.loads(os.environ["ANSWER"])], check=True, stdout=subprocess.DEVNULL)
+if os.environ.get("LOG"):
+    os.makedirs(os.environ["LOG"], exist_ok=True)
+    with open(os.path.join(os.environ["LOG"], sys.argv[2] + ".jsonl"), "a", encoding="utf-8") as log:
+        log.write("{}\\nbroken\\n")
+        for name, count in json.loads(os.environ["CALLS_MADE"]):
+            usage = dict(input_tokens=1, cache_creation_input_tokens=20, cache_read_input_tokens=300, output_tokens=count)
+            message = dict(id=name, usage=usage, content="line \u2028 separator")
+            log.write(json.dumps(dict(type="assistant", message=message), ensure_ascii=False) + "\\n")
 print(os.environ.get("SAYS", ""))
 sys.exit(int(os.environ.get("CLIENT_EXIT", "0")))
 """
@@ -221,6 +229,54 @@ class KeepTest(unittest.TestCase):
         self.assertIn("between 1 and 168", self.board("Claude | seat", "idle", "0", code=2))
         (self.root / ".modelogue/settings.json").write_text('{"scope": "directory", "keep_hours": "x"}')
         self.assertIn("settings.json", self.board("Claude | seat", "idle", code=2))
+
+    def test_a_kept_chat_records_what_each_answer_used(self):
+        def used():
+            path, = (self.root / ".modelogue").rglob("board.sqlite3")
+            with closing(sqlite3.connect(path)) as db:
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE name='run_usage'").fetchone():
+                    return {}
+                return {row[0]: json.loads(row[1]) for row in db.execute("SELECT * FROM run_usage")}
+
+        self.deliver("no log")
+        self.assertEqual(used(), {})
+        log = dict(LOG=str(self.root / ".claude/projects/any"))
+        # The client writes the same call more than once, with a growing count.
+        self.deliver("two", CALLS_MADE=json.dumps([["a", 5], ["a", 7], ["b", 1]]), **log)
+        self.assertEqual(used(), {2: dict(input=2, cache_read=600, cache_write=40, output=8)})
+        with closing(sqlite3.connect(next((self.root / ".modelogue").rglob("board.sqlite3")))) as db, db:
+            db.execute("DELETE FROM run_usage")  # As if an older version had delivered it.
+        self.deliver("three", CALLS_MADE=json.dumps([["c", 9]]), **log)
+        self.assertEqual(used(), {3: dict(input=1, cache_read=300, cache_write=20, output=9)})
+
+    def test_a_failed_run_counts_for_its_own_message(self):
+        log = dict(LOG=str(self.root / ".claude/projects/any"))
+        self.deliver("one", CALLS_MADE='[["a", 1]]', **log)
+        self.board("Claude | lead", "send", "Claude | seat", "two")
+        wake = ("wake", "--from", "Claude | lead", "--wait", "1", "--keep", "--", str(self.client), "-p", "hi")
+        self.board("Claude | seat", *wake, code=1, CLIENT_EXIT="1", CALLS_MADE='[["b", 2]]', **log)
+        self.board("Claude | seat", *wake, CALLS_MADE='[["c", 3]]', **log)
+        path, = (self.root / ".modelogue").rglob("board.sqlite3")
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual([json.loads(row[0])["output"] for row in db.execute(
+                "SELECT usage FROM run_usage ORDER BY message_id")], [1, 5])
+
+    def test_an_automatic_answer_shows_who_acted(self):
+        self.board("Claude | lead", "send", "Codex | x", "hi")
+        environment = {name: value for name, value in self.env.items() if name not in ("CLAUDECODE", "CODEX_THREAD_ID")}
+        self.env = environment
+        self.board("Codex | x", "wake", "--from", "Claude | lead", "--wait", "1", "--reply", "--", str(self.client),
+                   SAYS="hello", CLAUDECODE="1")
+        self.assertEqual(json.loads(self.board("Claude | lead", "history"))[-1]["via"], {"Codex | x": "Claude"})
+
+    def test_wake_runs_again_for_a_returned_message(self):
+        self.deliver("one")
+        self.deliver("two")
+        self.board("Claude | seat", "ack", "1")
+        self.board("Claude | seat", "ack", "1", "--undo")
+        self.assertEqual(self.deliver(None)[2]["body"], "one")
+        self.assertEqual(json.loads(self.board("Claude | seat", "wake", "--from", "Claude | lead", "--wait", "1", "--",
+                                               str(self.client))), [])
 
     def test_chat_ends_after_fifty_messages(self):
         chat = self.deliver("one")[1]

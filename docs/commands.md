@@ -10,6 +10,7 @@ Run commands from your project with the full path to the script, or add `--folde
 | `reply_to` | ID of the message this one answers, or `null` |
 | `handled_by` | Session that answered or acknowledged it, or `null` |
 | `seen_by` | Appears in `history` on a message you sent that is not handled yet. Lists the sessions it was [shown to](messaging.md#see-whether-it-was-read). |
+| `via` | Appears in `inbox` and `history` when [another assistant used an address](messaging.md#see-who-really-sent-it) |
 | `note` | Appears after `send` when no session has used the address yet, when it has a new name, or belongs to someone whose mail you have not handled |
 | `inbox` | Appears after `send` and `reply` in a separate inbox, and names it |
 | `waiting` | MCP only. Number of unhandled messages beyond this page. The command line prints it separately. |
@@ -73,6 +74,7 @@ List sent and received mail, including handled mail.
 
 | Option | Does |
 |---|---|
+| `--for HOURS` | Claim it for 1 to 168 hours. It is pending again afterwards, unless you `reply` or `ack` it. Not for groups. |
 | `--undo` | Make the message pending again. Only its sender or the session that claimed it can do that, and not after an answer. |
 
 ### sessions

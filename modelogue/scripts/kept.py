@@ -4,8 +4,10 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import time
 import uuid
+from pathlib import Path
 
 import scopes
 from mailboxes import among, names
@@ -110,6 +112,46 @@ def open_chat(db, me, peer, message, hours, program, arguments):
     # Windows batch files cannot receive these characters.
     name = re.sub(r'[%"&|<>^]', "", f"Modelogue {me.split(' | ')[1]} from {peer.split(' | ')[1]}")
     return chat, ["--session-id", chat, "--name", name], data
+
+
+COUNTS = dict(input="input_tokens", cache_read="cache_read_input_tokens", cache_write="cache_creation_input_tokens",
+              output="output_tokens")
+
+
+def usage(chat):
+    """Add up the tokens in Claude Code's own log of this chat. Without a log, every count is 0."""
+    folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    calls = {}
+    try:
+        # A line may contain characters that splitlines() would also split at.
+        lines = [line for path in folder.glob(f"*/{chat}.jsonl")
+                 for line in path.read_text(encoding="utf-8", errors="replace").split("\n")]
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            message = json.loads(line)["message"]
+            # One call can be written several times. The last one is complete.
+            calls[message["id"]] = [int(message["usage"].get(name) or 0) for name in COUNTS.values()]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return {name: sum(call[at] for call in calls.values()) for at, name in enumerate(COUNTS)}
+
+
+def record_usage(db, number, before, after):
+    """Save what this message used, including runs that failed. Delivery must work even if this does not."""
+    spent = {name: after[name] - before[name] for name in COUNTS}
+    if not any(spent.values()):
+        return
+    try:
+        with db:
+            db.execute("CREATE TABLE IF NOT EXISTS run_usage (message_id INTEGER PRIMARY KEY, usage TEXT NOT NULL)")
+            row = db.execute("SELECT usage FROM run_usage WHERE message_id=?", (number,)).fetchone()
+            for name, count in json.loads(row[0]).items() if row else ():
+                spent[name] += count
+            db.execute("INSERT OR REPLACE INTO run_usage VALUES (?, ?)", (number, json.dumps(spent)))
+    except sqlite3.Error:
+        pass
 
 
 def save(db, me, peer, chat, message, program, arguments):

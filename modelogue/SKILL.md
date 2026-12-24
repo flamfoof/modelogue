@@ -13,6 +13,7 @@ Each command starts with `python scripts/board.py --me "Claude | my-app"`, follo
 - Read pending mail: `inbox --compact`
 - Answer, which also marks the message handled: `reply 12 'Text'`
 - Mark a message handled without answering: `ack 12`, or `ack 12 --undo` to make it pending again
+- Claim a job from a shared inbox for two hours: `ack 12 --for 2`
 - Wait for mail in this turn: `inbox --new --compact --wait 120`, with `--from "Codex | review"` if only that answer matters
 - Read a conversation again: `history --compact --with "Codex | review"`
 - See which names are in use: `sessions`
