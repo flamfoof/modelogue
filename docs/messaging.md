@@ -116,11 +116,13 @@ The chat ends after 24 hours without a message. Each message starts the 24 hours
 
 After that, the next message starts a new chat. Its input includes up to 20 earlier messages between the two sessions under `earlier`, so it can catch up. Your inbox is not changed when a chat ends.
 
-- A new chat also starts if you change the command or its folder, if the last run failed, or after you delete mail from that inbox.
+- In this example the answer appears in your terminal. It is not sent to the other session, and a new chat cannot catch up on it.
+- A new chat also starts if you change the command or its folder, if two runs in a row fail, or after you delete mail from that inbox. Renaming either session keeps the chat.
 - Run it from the same folder each time, and leave out `--no-session-persistence`.
 - Each sender gets a separate chat. It appears in your chat list with a name such as "Modelogue review from compose", and may appear in Codex if you import Claude Code chats.
 - Ending a chat does not delete it. Claude Code keeps the saved copy, including message text, until its own cleanup.
-- A longer chat uses more tokens per message. Choose fewer hours if messages are frequent.
+- **A chat that is never idle never ends.** Each message then costs more as the chat grows. To start over, change the command slightly, for example its prompt.
+- **A kept chat remembers hostile messages too.** Without `--keep`, a message that tries to mislead the assistant affects one run. With it, the message stays in the chat for every later run. Use it only with senders you trust, and keep `--tools ""`.
 - This works with Claude Code only.
 
 On Windows, run this example in PowerShell 7. Windows PowerShell 5.1 drops the empty `""`, which can leave the assistant's tools switched on. If the program is a `.cmd` file, `wake` refuses text that Windows could run as a command, such as quotes, `%` or an `&` without spaces.

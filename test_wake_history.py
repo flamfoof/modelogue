@@ -123,9 +123,11 @@ class WakeHistoryTest(unittest.TestCase):
                                           *options, "--", *command))
             return len(list((root / "config").glob("projects/**/*.jsonl")))
 
-CLIENT = """import json, os, sys
+CLIENT = """import json, os, subprocess, sys
 with open(os.environ["CALLS"], "a", encoding="utf-8") as log:
     log.write(json.dumps([sys.argv[1:], json.loads(sys.stdin.buffer.read())]) + "\\n")
+if os.environ.get("ANSWER"):
+    subprocess.run([sys.executable, *json.loads(os.environ["ANSWER"])], check=True, stdout=subprocess.DEVNULL)
 sys.exit(int(os.environ.get("CLIENT_EXIT", "0")))
 """
 
@@ -216,15 +218,73 @@ class KeepTest(unittest.TestCase):
         self.board("Claude | seat", "send", "Claude | lead", "answered from another window")
         self.assertEqual([row["body"] for row in self.deliver("two")[2]["earlier"]], ["answered from another window"])
 
-    def test_failed_chat_is_replaced(self):
-        chat = self.deliver("one")[1]
-        self.board("Claude | lead", "send", "Claude | seat", "two")
+    def crash(self):
         self.board("Claude | seat", "wake", "--from", "Claude | lead", "--wait", "1", "--keep", "--",
                    str(self.client), "-p", "hi", code=3, CLIENT_EXIT="3")
+
+    def test_failed_chat_gets_one_more_try(self):
+        chat = self.deliver("one")[1]
+        for body in ("two", "three"):
+            # A success in between starts the count again.
+            self.board("Claude | lead", "send", "Claude | seat", body)
+            self.crash()
+            sent, again, data = self.deliver("")
+            self.assertEqual((sent[0], again, data["body"], data["earlier"]), ("--resume", chat, body, []))
+
+    def test_chat_that_fails_twice_is_replaced(self):
+        chat = self.deliver("one")[1]
+        self.board("Claude | lead", "send", "Claude | seat", "two")
+        self.crash()
+        self.crash()
         sent, fresh, data = self.deliver("")
         self.assertEqual((sent[0], data["body"], [row["body"] for row in data["earlier"]]),
                          ("--session-id", "two", ["one"]))
         self.assertNotEqual(fresh, chat)
+
+    def test_own_answers_are_not_repeated(self):
+        answer = lambda text: json.dumps([str(BOARD), "--folder", str(self.root / "mail"), "--me", "Claude | seat",
+                                          "send", "Claude | lead", text])
+        self.deliver("one", ANSWER=answer("answer one"))
+        self.assertEqual(self.deliver("two", ANSWER=answer("answer two"))[2]["earlier"], [])
+        self.idle(25)
+        # A new chat did not write those, so it needs them.
+        self.assertEqual([row["body"] for row in self.deliver("three")[2]["earlier"]],
+                         ["one", "answer one", "two", "answer two"])
+
+    def test_both_sessions_can_be_renamed(self):
+        chat = self.deliver("one")[1]
+        self.board("Claude | seat", "rename", "Claude | desk")
+        self.board("Claude | lead", "send", "Claude | desk", "sent before the rename")
+        self.board("Claude | lead", "rename", "Claude | chief")
+        wake = lambda peer: self.board("Claude | desk", "wake", "--from", peer, "--wait", "1", "--keep", "--",
+                                       str(self.client), "-p", "hi")
+        calls = lambda: [json.loads(line) for line in (self.root / "calls").read_text(encoding="utf-8").splitlines()]
+        # Mail delivered under the old name is not delivered and paid for again.
+        wake("Claude | chief")
+        self.assertEqual([data["body"] for _, data in calls()], ["one", "sent before the rename"])
+        self.assertEqual(calls()[-1][0][:2], ["--resume", chat])
+        self.board("Claude | chief", "send", "Claude | desk", "sent after the rename")
+        wake("Claude | lead")
+        self.assertEqual((calls()[-1][0][:2], calls()[-1][1]["body"]), (["--resume", chat], "sent after the rename"))
+        self.board("Claude | chief", "send", "Claude | desk", "last")
+        self.idle(25)
+        wake("Claude | chief")
+        self.assertEqual([row["body"] for row in calls()[-1][1]["earlier"]],
+                         ["one", "sent before the rename", "sent after the rename"])
+        self.board("Claude | desk", "rename", "Claude | seat")
+        self.assertEqual(self.board("Claude | seat", "wake", "--from", "Claude | chief", "--wait", "1", "--",
+                                    str(self.client)).strip(), "[]")
+
+    def test_board_from_the_first_version_still_works(self):
+        self.deliver("one")
+        path, = (self.root / ".modelogue").rglob("board.sqlite3")
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE kept_chats")
+            db.execute("""CREATE TABLE kept_chats (address TEXT COLLATE NOCASE NOT NULL, peer TEXT COLLATE NOCASE NOT NULL,
+                chat TEXT NOT NULL, command TEXT NOT NULL, last_id INTEGER NOT NULL, last_used REAL NOT NULL,
+                PRIMARY KEY (address, peer))""")
+        chat = self.deliver("two")[1]
+        self.assertEqual(self.deliver("three")[1], chat)
 
     def test_other_arguments_folder_or_session_use_another_chat(self):
         chat = self.deliver("one")[1]

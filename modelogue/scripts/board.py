@@ -182,18 +182,21 @@ def run(db, args):
             address TEXT COLLATE NOCASE NOT NULL, action TEXT NOT NULL,
             peer TEXT COLLATE NOCASE NOT NULL, last_id INTEGER NOT NULL,
             PRIMARY KEY (address, action, peer))""")
-        saved = db.execute("""SELECT last_id FROM checkpoints
-            WHERE address = ? AND action = ? AND peer = ?""",
-            (args.me, args.action, args.view)).fetchone()
-        args.after = saved[0] if saved else 0
+        # Mail that wake delivered stays unread, so a rename moves it. Without the old name's place, it would run again.
+        mine, views = ([mailboxes.names(db, name) for name in (args.me, args.peer)] if args.action == "wake"
+                       else ([args.me], [args.view]))
+        args.after = db.execute(f"""SELECT max(last_id) FROM checkpoints WHERE action = ?
+            AND {mailboxes.among("address", mine)} AND {mailboxes.among("peer", views)}""",
+            (args.action, *mine, *views)).fetchone()[0] or 0
     if args.action == "history":
         return history(db, args, inboxes)
     if args.action == "wake":
-        return [dict(row) for row in db.execute("""
-            SELECT * FROM messages WHERE recipient = ? AND sender = ? COLLATE NOCASE
+        peers = mailboxes.names(db, args.peer)
+        return [dict(row) for row in db.execute(f"""
+            SELECT * FROM messages WHERE recipient = ? AND {mailboxes.among("sender", peers)}
             AND handled_by IS NULL AND id > ?
             AND id NOT IN (SELECT message_id FROM hidden_mail WHERE address=?) ORDER BY id LIMIT 1""",
-            (args.me, args.peer, args.after, args.me))]
+            (args.me, *peers, args.after, args.me))]
     if args.action == "inbox":
         return mailboxes.pending(db, args.me, args.after or 0, args.limit)
 
@@ -495,6 +498,9 @@ def main():
                 mailboxes.check_renamed(db, args.me)
             print(json.dumps(change_alerts(args, folder)))
             return
+        if args.action == "wake" and (now := mailboxes.lookup(folder, args.peer)).lower() != args.peer.lower():
+            print(f"{args.peer} is now {now}. Waiting for mail from both names.", file=sys.stderr)
+            args.peer = now
         guard = wake_lock(folder, args.me, args.peer) if args.action == "wake" else nullcontext()
         undo = args.action == "rename" and mailboxes.lookup(folder, args.new_name).lower() == args.me.lower()
         with guard, open_board(folder) as db:
@@ -527,8 +533,7 @@ def main():
                                        input=json.dumps(message).encode())
                 if child.returncode:
                     if args.keep is not None:
-                        with db:  # The saved chat may be gone. Retry this message in a new one.
-                            kept.forget(db, args.me, args.peer)
+                        kept.failed(db, args.me, args.peer, chat)
                     raise SystemExit(child.returncode)
                 if args.keep is not None:
                     kept.save(db, args.me, args.peer, chat, message, program, arguments)

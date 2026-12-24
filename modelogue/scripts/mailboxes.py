@@ -29,6 +29,18 @@ def current(db, name):
     return name
 
 
+def names(db, name):
+    """Return every name a session has used, the current one first."""
+    now = current(db, name)
+    return [now, *(old for old, in db.execute("SELECT old FROM renames").fetchall()
+                   if old.lower() != now.lower() and current(db, old).lower() == now.lower())]
+
+
+def among(column, values):
+    """Return an SQL condition that matches a column with any of these addresses, in any letter case."""
+    return f"{column} COLLATE NOCASE IN ({','.join('?' * len(values))})"
+
+
 class Renamed(ValueError):
     pass
 
