@@ -55,18 +55,29 @@ class DashboardTest(unittest.TestCase):
     def test_legacy_threads(self):
         self.add((1, A, B, None), (2, B, A, None))
         self.assertEqual(dashboard.threads(self.db), [
-            {"id": 2, "last_id": 2, "updated_utc": sent(2), "count": 1, "sender": B, "recipient": A, "report": None},
-            {"id": 1, "last_id": 1, "updated_utc": sent(1), "count": 1, "sender": A, "recipient": B, "report": None},
+            {"id": 2, "last_id": 2, "updated_utc": sent(2), "count": 1, "sender": B, "recipient": A, "last_sender": B, "preview": "body 2",
+             "report": None},
+            {"id": 1, "last_id": 1, "updated_utc": sent(1), "count": 1, "sender": A, "recipient": B, "last_sender": A, "preview": "body 1",
+             "report": None},
         ])
 
     def test_branched_and_interleaved(self):
         self.interleave()
         self.assertEqual(dashboard.threads(self.db), [
-            {"id": 1, "last_id": 6, "updated_utc": sent(6), "count": 4, "sender": A, "recipient": B, "report": None},
-            {"id": 2, "last_id": 5, "updated_utc": sent(5), "count": 2, "sender": B, "recipient": A, "report": None},
+            {"id": 1, "last_id": 6, "updated_utc": sent(6), "count": 4, "sender": A, "recipient": B, "last_sender": A, "preview": "body 6",
+             "report": None},
+            {"id": 2, "last_id": 5, "updated_utc": sent(5), "count": 2, "sender": B, "recipient": A, "last_sender": A, "preview": "body 5",
+             "report": None},
         ])
         self.assertEqual(self.ids(1), [1, 3, 4, 6])
         self.assertEqual(self.ids(2), [2, 5])
+
+    def test_preview_is_one_short_line(self):
+        self.add((1, A, B, None))
+        self.db.execute("UPDATE messages SET body=?", ("  first\n\n second " + "x" * 5000,))
+        preview = dashboard.threads(self.db)[0]["preview"]
+        self.assertTrue(preview.startswith("first second x"))
+        self.assertEqual(len(preview), 160)
 
     def test_message_fields(self):
         self.interleave()

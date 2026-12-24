@@ -72,6 +72,8 @@ function highlight(node) {
   }
   return node;
 }
+// Leave out the marks of code and emphasis in the one-line preview.
+const plain = text => text.replace(/```\w*|[`*]{1,3}/g,"");
 function list() {
   const visible = all.filter(t => (filter === "all" || filter === "unread" && (t.unread || t.id === opened) || filter === "runs" && t.report ||
     filter === "active" && t.report?.stop === "running") &&
@@ -85,12 +87,17 @@ function list() {
     b.setAttribute("aria-current", t.id === current?.id);
     b.title = participants(t).join(" / ");
     const line = row(envelope(t.unread),el("strong","",title(t)));
-    const detail = row(el("span","","#"+t.id+" · "+t.count+" msg"));
+    const detail = row(stamp(t.updated_utc),el("span","","#"+t.id+" · "+t.count+" msg"));
     detail.classList.add("meta");
-    if (t.report) detail.append(badge(t));
-    b.append(line,el("small","",participants(t).map(session).join(" / ")),stamp(t.updated_utc),detail);
+    if (t.report) line.append(badge(t));
+    b.append(line,el("small","",participants(t).map(session).join(" / ")),detail);
     const match = found[t.id];
     if (match) detail.before(highlight(el("small","match",match.text)));
+    else {
+      const preview = el("small","preview");
+      preview.append(el("b","",agent(t.last_sender)+": "),plain(t.preview));
+      detail.before(preview);
+    }
     b.onclick = () => {
       if (opened !== t.id) fresh = t.unread ? t.seen : 0;
       opened = t.id;
