@@ -8,8 +8,35 @@ const participants = t => t.members || [t.sender, t.recipient];
 const title = t => participants(t).map(agent).join(t.members ? " · " : " ↔ ");
 const labels = {agreed:"Agreed", running:"Running", budget:"Message limit", turn_limit:"Turn limit",
   agent_budget:"Agent limit", usage_limit:"Usage limit", interrupted:"Interrupted", error:"Error", manual:"Messages"};
-let all = [], current, page = [], filter = "all", version = "", busy = false, request = 0;
+let all = [], current, opened, page = [], filter = "all", version = "", shownPlaces = "", busy = false, request = 0;
 
+const ENVELOPES = {unread:"M3 6h18v13H3zM3 7l9 7 9-7", read:"M3 10l9-6 9 6v10H3zM3 10l9 6 9-6"};
+
+function when(utc) {
+  const date = new Date(utc.replace(" ","T")+"Z"), now = new Date();
+  const days = Math.round((new Date(now).setHours(0,0,0,0)-new Date(date).setHours(0,0,0,0))/864e5);
+  const time = date.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
+  if (days === 0 || days === 1) return (days ? "Yesterday" : "Today")+", "+time;
+  return date.toLocaleDateString([], {month:"short", day:"numeric",
+    ...(date.getFullYear() !== now.getFullYear() && {year:"numeric"})})+", "+time;
+}
+function stamp(utc) {
+  const time = el("time","",when(utc));
+  time.dateTime = utc.replace(" ","T")+"Z";
+  time.title = new Date(time.dateTime).toLocaleString();
+  return time;
+}
+function envelope(unread) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  const path = document.createElementNS(svg.namespaceURI,"path");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("class","envelope");
+  svg.setAttribute("role","img");
+  svg.setAttribute("aria-label",unread ? "Unread" : "Read");
+  path.setAttribute("d",ENVELOPES[unread ? "unread" : "read"]);
+  svg.append(path);
+  return svg;
+}
 function el(tag, cls, text) {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
@@ -27,22 +54,26 @@ function badge(t) {
 }
 function list() {
   const query = $("search").value.toLowerCase().trim();
-  const visible = all.filter(t => (filter === "all" || filter === "runs" && t.report ||
+  const visible = all.filter(t => (filter === "all" || filter === "unread" && (t.unread || t.id === opened) || filter === "runs" && t.report ||
     filter === "active" && t.report?.stop === "running") &&
     (participants(t).join(" ")+" #"+t.id).toLowerCase().includes(query));
   $("total").textContent = visible.length;
+  $("readAll").hidden = !all.some(t => t.unread);
   $("list").replaceChildren();
   if (!visible.length) $("list").append(el("p","empty","No matching conversations"));
   for (const t of visible) {
-    const b = el("button","thread");
+    const b = el("button",t.unread ? "thread unread" : "thread");
     b.setAttribute("aria-current", t.id === current?.id);
     b.title = participants(t).join(" / ");
-    const line = row(el("strong","",title(t)));
+    const line = row(envelope(t.unread),el("strong","",title(t)));
     const detail = row(el("span","","#"+t.id+" · "+t.count+" msg"));
     detail.classList.add("meta");
     if (t.report) detail.append(badge(t));
-    b.append(line,el("small","",participants(t).map(session).join(" / ")),detail);
-    b.onclick = () => selectThread(t);
+    b.append(line,el("small","",participants(t).map(session).join(" / ")),stamp(t.updated_utc),detail);
+    b.onclick = () => {
+      opened = t.id;
+      selectThread(t);
+    };
     $("list").append(b);
   }
 }
@@ -86,7 +117,7 @@ function stats(report) {
     item.classList.add("legend");
     usage.append(item);
   }
-  ring.style.background = total ? "conic-gradient("+segments.join(",")+")" : "#edeef5";
+  ring.style.background = total ? "conic-gradient("+segments.join(",")+")" : "var(--track)";
   usage.append(el("p","note",report.usage_complete ?
     "Cache reads reuse earlier input. Provider rates vary." : "Partial usage. A turn did not report its token count."));
   limits.append(el("h2","","Run limits"),metric("Turns",report.turns.length,report.turn_limit),
@@ -106,9 +137,6 @@ function draw() {
   for (const msg of page) {
     const article = el("article"), body = el("div");
     const who = agent(msg.sender), type = who.toLowerCase();
-    const stamp = new Date(msg.sent_utc.replace(" ","T")+"Z");
-    const time = el("time","",stamp.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}));
-    time.title = stamp.toLocaleString();
     const turn = t.report?.turns.find(x=>x.message_id===msg.id);
     const meta = ["#"+msg.id];
     if (msg.reply_to) meta.push("Reply to #"+msg.reply_to);
@@ -119,7 +147,7 @@ function draw() {
         turn.reported_models?.length ? "Reported "+turn.reported_models.join(", ") : "Model unreported");
     }
     if (!t.members && !msg.handled_by) meta.push("Pending");
-    body.append(row(el("b","",who),el("small","",session(msg.sender)),time),
+    body.append(row(el("b","",who),el("small","",session(msg.sender)),stamp(msg.sent_utc)),
       el("p","",msg.body),el("div","meta",meta.join("  ·  ")));
     article.append(el("div","avatar "+(type==="codex" || type==="claude" ? type : ""),who.slice(0,2).toUpperCase()),body);
     $("messages").append(article);
@@ -128,15 +156,30 @@ function draw() {
   $("shown").textContent = page.length+" of "+t.count+" messages";
   stats(t.report);
 }
-async function get(route) {
+async function get(route, body) {
   const place = $("place").value;
-  const response = await fetch(route+(place ? (route.includes("?") ? "&" : "?")+"place="+encodeURIComponent(place) : ""));
+  const response = await fetch(route+(place ? (route.includes("?") ? "&" : "?")+"place="+encodeURIComponent(place) : ""),
+    body === undefined ? {} : {method:"POST", body:JSON.stringify(body)});
   if (!response.ok) throw Error("Board unavailable");
   if (response.status !== 204) return response.json();
 }
 function online(ok) {
   $("connection").textContent = ok ? "Live" : "Disconnected";
   $("connection").className = ok ? "live" : "";
+}
+async function look(items) {
+  const unread = items.filter(t => t.unread);
+  if (!unread.length) return;
+  try {
+    await get("seen",Object.fromEntries(unread.map(t => [t.id,t.last_id])));
+    for (const t of unread) t.unread = false;
+    list();
+    places();
+  } catch { online(false); }
+}
+// Only a conversation the reader opened counts as seen, and only while they are at the page.
+function seen() {
+  if (current && current.id === opened && document.hasFocus()) look([current]);
 }
 async function selectThread(t, older=false) {
   const id = ++request;
@@ -150,6 +193,7 @@ async function selectThread(t, older=false) {
     draw();
     scroll.scrollTop = older ? scroll.scrollHeight-offset : 0;
     online(true);
+    seen();
   } catch { online(false); version = ""; }
 }
 async function refresh(force=false) {
@@ -190,17 +234,26 @@ $("inboxes").onclick = async () => {
     for (const box of items) {
       const line = row(el("strong","",box.address),el("span","version",box.state));
       line.classList.add("spread");
-      boxes.append(line,el("small","",fmt(box.pending)+" pending · "+fmt(box.body_bytes)+
-        " body bytes · "+(box.last_message_utc ? box.last_message_utc+" UTC" : "No messages")));
+      boxes.append(line,el("small","",(box.last_message_utc ? "Updated "+when(box.last_message_utc) : "No messages")+
+        " · "+fmt(box.pending)+" pending · "+fmt(box.body_bytes)+" body bytes"));
     }
   } catch { boxes.textContent = "Inboxes unavailable. Check the dashboard server version."; }
 };
 async function places() {
   try {
     const items = await get("places"), select = $("place"), chosen = select.value;
+    const elsewhere = items.filter(item => item.unread && item.id !== (chosen || items.find(i => i.open)?.id)).length;
+    select.title = elsewhere ? elsewhere+" other "+(elsewhere === 1 ? "inbox has" : "inboxes have")+" unread messages" : "";
+    select.classList.toggle("unread",elsewhere > 0);
+    // Rebuilding the list would close it while the reader is choosing.
+    const state = JSON.stringify(items)+new Date().toDateString();
+    if (state === shownPlaces || shownPlaces && document.activeElement === select) return;
+    shownPlaces = state;
     select.replaceChildren(...items.map(item => {
       const shared = items.filter(other => other.name === item.name).length > 1;
-      const option = el("option","",(shared ? item.detail : item.name)+(item.scope === "global" ? "" : " · "+item.scope));
+      const option = el("option","",(item.unread ? "✉ " : "")+(shared ? item.detail : item.name)+
+        (item.scope === "global" ? "" : " · "+item.scope)+(item.updated_utc ? " · "+when(item.updated_utc) : "")+
+        (item.unread ? " · "+fmt(item.unread)+" unread" : ""));
       option.value = item.id;
       option.title = item.detail;
       option.selected = chosen ? item.id === chosen : item.open;
@@ -212,7 +265,7 @@ async function places() {
 $("place").onchange = () => {
   request++;
   // Clear at once, so a slow or failed request never shows one inbox under another's name.
-  current = undefined;
+  current = opened = undefined;
   all = [];
   page = [];
   version = "";
@@ -228,7 +281,23 @@ $("filters").onclick = e => {
   for (const b of $("filters").children) b.setAttribute("aria-pressed",b===e.target);
   list();
 };
+function theme(name) {
+  document.documentElement.dataset.theme = name;
+  $("theme").title = "Switch to "+(name === "dark" ? "light" : "dark")+" mode";
+  $("theme").setAttribute("aria-label",$("theme").title);
+}
+$("theme").onclick = () => {
+  const name = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  theme(name);
+  get("theme",name).catch(() => online(false));
+};
+theme(document.documentElement.dataset.theme);
+$("readAll").onclick = () => look(all);
+// Reading the conversation shown at the start counts once the reader uses it.
+$("thread").onpointerdown = () => { opened = current?.id; seen(); };
+addEventListener("focus",seen);
 $("older").onclick = () => selectThread(current,true);
 $("refresh").onclick = () => places().then(() => refresh(true));
 places().then(() => refresh());
 setInterval(() => { if (!document.hidden) refresh(); },3000);
+setInterval(() => { if (!document.hidden) places(); },15000);

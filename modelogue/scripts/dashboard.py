@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Read-only, loopback dashboard for every Modelogue inbox of the current user."""
+"""Loopback dashboard for every Modelogue inbox of the current user. It never changes mail."""
 import json
+import os
 import secrets
 import sqlite3
 import threading
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -31,8 +33,9 @@ def threads(db):
             UNION ALL
             SELECT root,m.id FROM messages m JOIN chain c ON m.reply_to=c.id
         )
-        SELECT root AS id, max(c.id) AS last_id, count(*) AS count, m.sender, m.recipient
-        FROM chain c JOIN messages m ON m.id=c.root GROUP BY root ORDER BY last_id DESC""")
+        SELECT t.root AS id, last_id, last.sent_utc AS updated_utc, count, m.sender, m.recipient
+        FROM (SELECT root, max(id) AS last_id, count(*) AS count FROM chain GROUP BY root) t
+        JOIN messages m ON m.id=t.root JOIN messages last ON last.id=last_id ORDER BY last_id DESC""")
     items = [dict(row, report=reports.get(row["id"])) for row in rows]
     if "group_mail" in tables:
         groups = {}
@@ -63,6 +66,65 @@ def connect(folder):
     return db
 
 
+class Notes:
+    """The reader's theme and the newest message seen in each conversation, kept beside the inboxes."""
+
+    def __init__(self, path=None):
+        self.path, self.data = path, {}
+
+    def load(self):
+        if self.path:
+            try:
+                self.data = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                self.data = {}  # Losing these marks only shows conversations as unread again.
+        if not isinstance(self.data, dict):
+            self.data = {}
+        return self.data
+
+    def save(self):
+        if self.path:
+            draft = self.path.with_name(f"{self.path.stem}.{os.getpid()}.tmp")
+            draft.write_text(json.dumps(self.data) + "\n", encoding="utf-8")
+            os.replace(draft, self.path)
+
+    def theme(self):
+        return "light" if self.load().get("theme") == "light" else "dark"
+
+    def choose(self, theme):
+        if theme not in ("dark", "light"):
+            raise ValueError("Unknown theme")
+        self.load()["theme"] = theme
+        self.save()
+
+    def seen(self, place):
+        places = self.load().get("seen")
+        marks = places.get(place or "") if isinstance(places, dict) else None
+        return {root: last for root, last in marks.items() if type(last) is int} if isinstance(marks, dict) else {}
+
+    def look(self, place, marks):
+        if not isinstance(marks, dict) or not all(
+                root.isdecimal() and type(last) is int and last >= 0 for root, last in marks.items()):
+            raise ValueError("Expected conversation IDs with their newest message ID")
+        known = self.seen(place)
+        known.update({root: max(last, known.get(root, 0)) for root, last in marks.items()})
+        if not isinstance(self.data.get("seen"), dict):
+            self.data["seen"] = {}
+        self.data["seen"][place or ""] = known
+        self.save()
+
+
+def activity(folder, seen):
+    """Return when an inbox last received mail and how many conversations have unseen messages."""
+    try:
+        with closing(connect(folder)) as db:
+            items = threads(db)
+    except (sqlite3.Error, ValueError):
+        return dict(updated_utc=None, unread=0)
+    return dict(updated_utc=items[0]["updated_utc"] if items else None,
+                unread=sum(item["last_id"] > seen.get(str(item["id"]), 0) for item in items))
+
+
 def boards(start=None):
     """Return a connection to the inbox for this folder, or the latest one used, and its identifier."""
     places = scopes.everywhere()
@@ -74,8 +136,9 @@ def boards(start=None):
     return connect(chosen.folder), chosen.folder.name
 
 
-def dashboard(db, opened=None):
-    """Serve db first. Other inboxes open when the reader selects them."""
+def dashboard(db, opened=None, notes=None):
+    """Serve db first. Other inboxes open when the reader selects them. Reading marks are kept in notes."""
+    notes = Notes(notes)
     connections = {opened: db}
     prefix = "/" + secrets.token_urlsafe(24) + "/"
     lock = threading.Lock()
@@ -94,9 +157,43 @@ def dashboard(db, opened=None):
         def log_message(self, *args):
             pass  # The URL contains the local access key.
 
+        def allowed(self, url):
+            return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}" and url.path.startswith(prefix)
+
+        def do_POST(self):
+            """Save the reader's own marks. Nothing here can change mail."""
+            url = urlsplit(self.path)
+            route = url.path[len(prefix):]
+            # Browsers always send Origin with a POST, so another site cannot use a leaked address.
+            if (not self.allowed(url) or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
+                    or route not in ("seen", "theme")):
+                self.send_error(404)
+                return
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 1_000_000:
+                    raise ValueError("Unexpected size")
+                body = json.loads(self.rfile.read(size))
+                with lock:
+                    if route == "theme":
+                        notes.choose(body)
+                    else:
+                        name = parse_qs(url.query).get("place", [opened])[0]
+                        if name != opened and name not in {item.folder.name for item in scopes.everywhere()}:
+                            raise ValueError("Unknown inbox")
+                        notes.look(name, body)
+            except ValueError:
+                self.send_error(400)
+                return
+            except OSError:
+                self.send_error(503)
+                return
+            self.send_response(204)
+            self.end_headers()
+
         def do_GET(self):
             url = urlsplit(self.path)
-            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}" or not url.path.startswith(prefix):
+            if not self.allowed(url):
                 self.send_error(404)
                 return
             route = url.path[len(prefix):]
@@ -104,6 +201,9 @@ def dashboard(db, opened=None):
             if route in assets:
                 name, mime = assets[route]
                 data = (site / name).read_bytes()
+                if not route:  # Send the chosen theme with the page, so it does not flash.
+                    with lock:
+                        data = data.replace(b'data-theme="dark"', f'data-theme="{notes.theme()}"'.encode())
             elif route in ("threads", "messages", "inboxes", "places"):
                 params = parse_qs(url.query)
                 try:
@@ -119,9 +219,13 @@ def dashboard(db, opened=None):
                             payload = mailboxes.directory(db) if ready else []
                         elif route == "places":
                             payload = [dict(id=key, name=item.name, scope=item.scope, detail=item.detail,
-                                            open=key == opened) for key, item in places.items()]
+                                            open=key == opened, **activity(item.folder, notes.seen(key)))
+                                       for key, item in places.items()]
+                            payload.sort(key=lambda item: item["updated_utc"] or "", reverse=True)
                         elif route == "threads":
                             # Running status also expires by time, without a SQLite write.
+                            seen = notes.seen(name)
+                            version += f"-{hash(frozenset(seen.items()))}"
                             if params.get("since") == [version]:
                                 self.send_response(204)
                                 self.end_headers()
@@ -129,6 +233,8 @@ def dashboard(db, opened=None):
                             items = threads(db)
                             if any((t["report"] or {}).get("stop") == "running" for t in items):
                                 version = f"{version}-running"
+                            for item in items:
+                                item["unread"] = item["last_id"] > seen.get(str(item["id"]), 0)
                             payload = dict(version=version, threads=items)
                         else:
                             before = int(params["before"][0]) if "before" in params else None
@@ -165,7 +271,7 @@ if __name__ == "__main__":
         raise SystemExit(str(error))
     if not board:
         raise SystemExit("Run a Modelogue board command first to create the local database.")
-    server, address = dashboard(board, opened)
+    server, address = dashboard(board, opened, scopes.home() / "dashboard.json")
     with server:
         print(address, flush=True)
         try:

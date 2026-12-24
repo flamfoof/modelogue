@@ -357,7 +357,11 @@ class ScopeTest(unittest.TestCase):
             with urlopen(url + path, timeout=5) as response:
                 return json.load(response)
 
-        places = {place["name"]: place["id"] for place in get("places")}
+        listed = get("places")
+        self.assertTrue(all(place["updated_utc"] and place["unread"] == 1 for place in listed))
+        self.assertEqual([place["updated_utc"] for place in listed],
+                         sorted((place["updated_utc"] for place in listed), reverse=True))
+        places = {place["name"]: place["id"] for place in listed}
         self.assertEqual(set(places), {"one", "two"})
         self.assertEqual(get("messages?root=1")[0]["body"], "second")
         self.assertEqual(get(f"messages?root=1&place={places['one']}")[0]["body"], "first")

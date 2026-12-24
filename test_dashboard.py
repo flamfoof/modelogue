@@ -3,11 +3,12 @@
 import json
 import sqlite3
 import sys
+import tempfile
 import threading
 import unittest
 from argparse import Namespace
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "modelogue/scripts"))
@@ -15,6 +16,10 @@ import dashboard
 import board
 
 A, B = "Claude | a", "Codex | b"
+
+
+def sent(id):
+    return f"2026-01-02 03:04:{id:02}"
 
 
 class DashboardTest(unittest.TestCase):
@@ -30,8 +35,8 @@ class DashboardTest(unittest.TestCase):
 
     def add(self, *rows):
         self.db.executemany(
-            "INSERT INTO messages(id, sender, recipient, body, reply_to) VALUES (?, ?, ?, ?, ?)",
-            [(id, sender, recipient, f"body {id}", parent) for id, sender, recipient, parent in rows])
+            "INSERT INTO messages(id, sent_utc, sender, recipient, body, reply_to) VALUES (?, ?, ?, ?, ?, ?)",
+            [(id, sent(id), sender, recipient, f"body {id}", parent) for id, sender, recipient, parent in rows])
 
     def interleave(self):
         # Root 1 branches at 1 (3, 4) and continues 3 -> 6. Root 2 has reply 5.
@@ -48,15 +53,15 @@ class DashboardTest(unittest.TestCase):
     def test_legacy_threads(self):
         self.add((1, A, B, None), (2, B, A, None))
         self.assertEqual(dashboard.threads(self.db), [
-            {"id": 2, "last_id": 2, "count": 1, "sender": B, "recipient": A, "report": None},
-            {"id": 1, "last_id": 1, "count": 1, "sender": A, "recipient": B, "report": None},
+            {"id": 2, "last_id": 2, "updated_utc": sent(2), "count": 1, "sender": B, "recipient": A, "report": None},
+            {"id": 1, "last_id": 1, "updated_utc": sent(1), "count": 1, "sender": A, "recipient": B, "report": None},
         ])
 
     def test_branched_and_interleaved(self):
         self.interleave()
         self.assertEqual(dashboard.threads(self.db), [
-            {"id": 1, "last_id": 6, "count": 4, "sender": A, "recipient": B, "report": None},
-            {"id": 2, "last_id": 5, "count": 2, "sender": B, "recipient": A, "report": None},
+            {"id": 1, "last_id": 6, "updated_utc": sent(6), "count": 4, "sender": A, "recipient": B, "report": None},
+            {"id": 2, "last_id": 5, "updated_utc": sent(5), "count": 2, "sender": B, "recipient": A, "report": None},
         ])
         self.assertEqual(self.ids(1), [1, 3, 4, 6])
         self.assertEqual(self.ids(2), [2, 5])
@@ -118,6 +123,73 @@ class DashboardTest(unittest.TestCase):
             get("../threads")
         err.exception.close()
         self.assertEqual(err.exception.code, 404)
+
+    def serve(self, notes):
+        server, url = dashboard.dashboard(self.db, notes=notes)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def get(path=""):
+            with urlopen(url + path, timeout=5) as response:
+                text = response.read().decode()
+                return (json.loads(text) if path else text) if response.status == 200 else response.status
+
+        def post(path, body, **headers):
+            headers = {"Origin": url[:url.index("/", 7)], "Content-Type": "application/json", **headers}
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            try:
+                with urlopen(Request(url + path, data, headers), timeout=5) as response:
+                    return response.status
+            except HTTPError as error:
+                error.close()
+                return error.code
+        return get, post
+
+    def test_unread_marks_survive_a_restart(self):
+        self.interleave()
+        with tempfile.TemporaryDirectory() as folder:
+            notes = Path(folder) / "dashboard.json"
+            get, post = self.serve(notes)
+            unread = lambda: {t["id"]: t["unread"] for t in get("threads")["threads"]}
+            first = get("threads")
+            self.assertEqual(unread(), {1: True, 2: True})
+            self.assertFalse(notes.exists())  # Looking at the list marks nothing.
+            self.assertEqual(post("seen", {"1": 6}), 204)
+            self.assertEqual(unread(), {1: False, 2: True})
+            self.assertNotEqual(get("threads?since=" + str(first["version"])), 204)
+            get, post = self.serve(notes)
+            self.assertEqual(unread(), {1: False, 2: True})
+            self.add((7, B, A, 6))
+            self.assertEqual(unread(), {1: True, 2: True})
+            self.assertEqual(post("seen", {"1": 3}), 204)  # An older page never moves the mark back.
+            self.assertEqual(post("seen", {"1": 7, "2": 5}), 204)
+            self.assertEqual(unread(), {1: False, 2: False})
+            self.assertEqual(self.db.execute("SELECT count(*) FROM messages WHERE handled_by IS NULL").fetchone()[0], 7)
+
+    def test_dark_unless_the_reader_chose_light(self):
+        with tempfile.TemporaryDirectory() as folder:
+            notes = Path(folder) / "dashboard.json"
+            get, post = self.serve(notes)
+            self.assertIn('data-theme="dark"', get())
+            self.assertEqual(post("theme", "light"), 204)
+            get, post = self.serve(notes)
+            self.assertIn('data-theme="light"', get())
+            notes.write_text("damaged", encoding="utf-8")
+            self.assertIn('data-theme="dark"', self.serve(notes)[0]())
+
+    def test_writes_are_checked(self):
+        self.interleave()
+        get, post = self.serve(None)
+        self.assertEqual(post("seen", {"1": 6}, Origin="http://example.com"), 404)
+        self.assertEqual(post("../seen", {"1": 6}), 404)
+        self.assertEqual(post("messages", {}), 404)
+        for body in (b"{", [], {"x": 1}, {"1": "6"}, {"1": True}, {"1": -1}):
+            self.assertEqual(post("seen", body), 400, body)
+        self.assertEqual(post("theme", "pink"), 400)
+        # Only the declared size is sent, because the server refuses it before reading.
+        self.assertEqual(post("seen", b"", **{"Content-Length": "2000000"}), 400)
+        self.assertTrue(all(t["unread"] for t in get("threads")["threads"]))
 
 
 if __name__ == "__main__":
