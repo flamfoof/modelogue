@@ -139,7 +139,8 @@ dialog{background:var(--panel)}
 #bell[data-mode=notify] .dot{display:block;fill:currentColor;stroke:none}
 #bell[data-mode=quiet] .slash{display:block}
 #inboxes{white-space:nowrap}
-#group{font:inherit;font-size:12px;color:var(--muted);background:var(--panel);border:0;border-radius:6px;padding:2px 0;margin-left:auto}
+nav>.row{flex-wrap:wrap}
+#group{flex:1 1 62px;min-width:0;max-width:max-content;font:inherit;font-size:12px;color:var(--muted);background:var(--panel);border:0;border-radius:6px;padding:2px 0;margin-left:auto}
 h3.group{margin:14px 12px 6px;font-size:11px;font-weight:650;letter-spacing:.6px;color:var(--muted)}
 h3.group:first-child{margin-top:2px}
 h3.group:empty{display:none}
