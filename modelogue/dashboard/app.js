@@ -265,6 +265,7 @@ function draw() {
         turn.reported_models?.length ? "Reported "+turn.reported_models.join(", ") : "Model unreported");
     }
     if (!t.members && !msg.handled_by) meta.push("Pending");
+    if (msg.seen_by) meta.push("Seen by "+msg.seen_by.join(", "));
     const foot = row(el("div","meta",meta.join("  ·  ")),copyButton(msg.body));
     const source = el("button","copy",sources.has(msg.id) ? "Formatted" : "Source");
     source.title = "Switch between the formatted message and exactly what was sent";
@@ -342,7 +343,7 @@ async function selectThread(t, {older=false, from, to, keep=false}={}) {
   } catch { online(false); version = ""; }
 }
 // What the open conversation shows. Redrawing it for anything else would drop the reader's selected text.
-const shows = t => JSON.stringify([t.last_id,t.pending,t.report]);
+const shows = t => JSON.stringify([t.last_id,t.pending,t.shown,t.report]);
 async function refresh(force=false) {
   if (busy) return;
   busy = true;

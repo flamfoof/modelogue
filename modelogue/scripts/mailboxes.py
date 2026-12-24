@@ -18,6 +18,9 @@ def setup(db):
     db.execute("""CREATE TABLE IF NOT EXISTS hidden_mail (
         address TEXT COLLATE NOCASE, message_id INTEGER, root_id INTEGER,
         PRIMARY KEY(address, message_id)) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE IF NOT EXISTS views (
+        message_id INTEGER, address TEXT COLLATE NOCASE, seen_utc TEXT NOT NULL,
+        PRIMARY KEY(message_id, address)) WITHOUT ROWID""")
     db.execute("""CREATE TABLE IF NOT EXISTS renames (
         old TEXT PRIMARY KEY COLLATE NOCASE, new TEXT NOT NULL COLLATE NOCASE)""")
 
@@ -90,6 +93,26 @@ def rename(db, me, new):
     db.execute("INSERT OR IGNORE INTO sessions VALUES (?, CURRENT_TIMESTAMP, 0)", (new,))
     return dict(address=new, renamed_from=me, moved=moved)
 
+
+
+def viewed(db, me, rows):
+    """Remember that a session was shown these messages. Reading must work even if this fails."""
+    new = [(row["id"], me) for row in rows if row["sender"].lower() != me.lower()]
+    try:
+        with db:
+            db.executemany("INSERT OR IGNORE INTO views VALUES (?, ?, CURRENT_TIMESTAMP)", new)
+    except sqlite3.Error:
+        pass
+
+
+def add_views(db, me, rows):
+    """Add who has seen a message to the rows its sender still waits on."""
+    for row in rows:
+        if row["sender"].lower() == me.lower() and not row["handled_by"]:
+            seen = {current(db, name) for name, in db.execute("SELECT address FROM views WHERE message_id=?", (row["id"],))}
+            if seen:
+                row["seen_by"] = sorted(seen)
+    return rows
 
 
 def members(db, mid):

@@ -103,6 +103,7 @@ class Adapter:
         if rows:
             with board.open_board(self.folder) as db:
                 board.alerts.seen(db, args.me, [row["id"] for row in rows])
+                board.mailboxes.viewed(db, args.me, rows)
                 more = action == "inbox" and board.mailboxes.waiting(db, args.me, rows[-1]["id"])
             if more:
                 result["waiting"] = more

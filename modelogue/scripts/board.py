@@ -44,7 +44,9 @@ def message_id(value):
 
 def compact_rows(messages):
     fields = ["id", "sender", "recipient", "reply_to", "handled_by", "body"]
-    return [fields, *([message[key] for key in fields] for message in messages)] if messages else []
+    if any("seen_by" in message for message in messages):
+        fields.insert(-1, "seen_by")
+    return [fields, *([message.get(key) for key in fields] for message in messages)] if messages else []
 
 
 def render(result, compact):
@@ -226,7 +228,7 @@ def run(db, args):
             AND {mailboxes.among("address", mine)} AND {mailboxes.among("peer", views)}""",
             (args.action, *mine, *views)).fetchone()[0] or 0
     if args.action == "history":
-        return history(db, args, inboxes)
+        return mailboxes.add_views(db, args.me, history(db, args, inboxes))
     if args.action == "wake":
         peers = mailboxes.names(db, args.peer)
         return [dict(row) for row in db.execute(f"""
@@ -410,6 +412,7 @@ def deliver(db, args, program, result):
         raise SystemExit(child.returncode)
     # The command has run and may have cost something, so this message is not offered again whatever happens next.
     save_progress(db, args, result)
+    mailboxes.viewed(db, args.me, result)
     try:
         if args.reply:
             answer(db, args, message["id"], child.stdout.decode("utf-8", "replace").strip())
@@ -671,6 +674,7 @@ def main():
             if args.action in ("inbox", "history"):
                 # Clear the alert first. Mail that arrives before this is counted below, later mail alerts again.
                 alerts.seen(db, args.me, [row["id"] for row in result])
+                mailboxes.viewed(db, args.me, result)
             waiting = args.action == "inbox" and result and mailboxes.waiting(db, args.me, result[-1]["id"], args.peer)
             if waiting:
                 print(f"{waiting} more waiting. Add --limit to see more, and ack mail you have finished with.",

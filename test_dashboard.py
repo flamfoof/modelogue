@@ -150,6 +150,17 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual([message[key] for key in ("sender", "recipient", "body", "reply_to")],
                          [B, A, "body 3", 1])
 
+    def test_messages_name_who_has_seen_them(self):
+        self.add((1, A, B, None))
+        marks = lambda: [message.get("seen_by") for message in dashboard.messages(self.db, 1)]
+        self.assertEqual((marks(), "shown" in dashboard.threads(self.db)[0]), ([None], False))  # A board from an older version.
+        board.run(self.db, Namespace(action="inbox", me=B, new=False, after=None, limit=3, peer=None))
+        self.assertEqual(marks(), [None])
+        board.mailboxes.viewed(self.db, B, dashboard.messages(self.db, 1))
+        self.assertEqual((marks(), dashboard.threads(self.db)[0]["shown"]), ([[B]], 1))
+        self.db.execute("UPDATE messages SET handled_by=?", (B,))
+        self.assertEqual(marks(), [None])
+
     def test_unknown_root(self):
         self.interleave()
         self.assertEqual(dashboard.messages(self.db, 99), [])

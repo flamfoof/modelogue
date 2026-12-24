@@ -182,6 +182,31 @@ class AdapterTest(Disposable):
         self.cli(B, "ack", str(root), "--undo")
         self.assertEqual((ids(b.inbox()), ids(c.inbox())), ([root], []))
 
+    def test_a_sender_learns_who_has_seen_a_message(self):
+        lead, qa, other = "Claude | lead", "Claude | qa", "Codex | other"
+        seen = lambda: [row.get("seen_by") for row in self.cli(lead, "history")]
+        self.cli(lead, "send", qa, "one")
+        self.assertNotIn("seen_by", json.dumps(self.cli(lead, "history", "--compact")))
+        self.cli(qa, "inbox")
+        self.assertEqual(seen(), [[qa]])
+        self.assertEqual(self.cli(lead, "history", "--compact"),
+                         [["id", "sender", "recipient", "reply_to", "handled_by", "seen_by", "body"],
+                          [1, lead, qa, None, None, [qa], "one"]])
+        # Only the sender needs it, and an answer says more.
+        self.assertNotIn("seen_by", json.dumps(self.cli(qa, "history")))
+        self.cli(qa, "rename", "Claude | tester")
+        self.assertEqual(seen(), [["Claude | tester"]])
+        self.cli("Claude | tester", "reply", 1, "done")
+        self.assertEqual(seen()[0], None)
+        # The same for other ways of reading, a shared inbox and a group.
+        shared = self.open(lead).send("Codex", "anyone")["queued"]
+        self.open(other).inbox()
+        self.open("Codex | second").history()
+        group = self.open(lead).send(other, "all", copies=["Claude | tester"])["queued"]
+        self.cli("Claude | tester", "inbox", "--new")
+        rows = {row["id"]: row.get("seen_by") for row in self.open(lead).history(limit=10)["messages"]}
+        self.assertEqual((sorted(rows[shared]), rows[group]), (["Codex | other", "Codex | second"], ["Claude | tester"]))
+
     def test_group_receipts_are_independent(self):
         a, b, c = map(self.open, (A, B, C))
         root = a.send(B, "Hello", copies=[C])["thread"]

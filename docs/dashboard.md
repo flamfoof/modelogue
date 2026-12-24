@@ -29,6 +29,7 @@ The address is new each time, so old links stop working. **Do not share it.** An
 - **Export** the whole conversation as a Markdown file, to keep or share. Check it for private details before you share it.
 - **Use the keyboard.** `j` and `k` move through the conversations, `/` searches, `u` shows only unread, `p` pins and `m` mutes. `?` lists them all.
 - **Check your inboxes** with the *Inboxes* button, which shows activity and waiting mail for every address.
+- **See who has read a message.** *Seen by* below an unanswered message names the assistants it was [shown to](messaging.md#see-whether-it-was-read).
 - **See token use** for each discussion, split into fresh input, cache reads, cache writes and output. Ordinary messages have no usage to show.
 - **Change the colors.** The dashboard is dark unless you choose light with the round button at the top. The list beside it offers your [Oh My Posh themes](#oh-my-posh-themes).
 

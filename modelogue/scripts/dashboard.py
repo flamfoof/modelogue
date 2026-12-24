@@ -51,6 +51,14 @@ def threads(db):
         for item in items:
             if item["id"] in groups:
                 item["members"] = groups[item["id"]]
+    if "views" in tables:
+        shown = dict(db.execute("""WITH RECURSIVE chain(root, id) AS (
+            SELECT id,id FROM messages WHERE reply_to IS NULL
+            UNION ALL SELECT root,m.id FROM messages m JOIN chain c ON m.reply_to=c.id
+        ) SELECT root, count(*) FROM chain JOIN views ON message_id=id GROUP BY root"""))
+        for item in items:
+            if item["id"] in shown:
+                item["shown"] = shown[item["id"]]
     waiting = unanswered(db, tables)
     for item in items:
         item["waiting"] = waiting.get(item["id"])
@@ -142,7 +150,11 @@ def messages(db, root, before=None, limit=100, start=None):
             SELECT id FROM chain WHERE (? IS NULL OR id < ?) ORDER BY id DESC
             LIMIT CASE WHEN ? < 0 THEN -1 ELSE max(?, (SELECT min(count(*), 500) FROM chain WHERE id >= ?)) END
         ) ORDER BY id""", (root, before, before, limit, limit, start))
-    return [dict(row) for row in rows]
+    items = [dict(row) for row in rows]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='views'").fetchone():
+        for item in items:
+            mailboxes.add_views(db, item["sender"], [item])
+    return items
 
 
 def export(db, root):

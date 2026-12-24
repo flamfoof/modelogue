@@ -9,6 +9,7 @@ Run commands from your project with the full path to the script, or add `--folde
 | `queued` | ID of the message you just sent |
 | `reply_to` | ID of the message this one answers, or `null` |
 | `handled_by` | Session that answered or acknowledged it, or `null` |
+| `seen_by` | Appears in `history` on a message you sent that is not handled yet. Lists the sessions it was [shown to](messaging.md#see-whether-it-was-read). |
 | `note` | Appears after `send` when no session has used the address yet, when it has a new name, or belongs to someone whose mail you have not handled |
 | `inbox` | Appears after `send` and `reply` in a separate inbox, and names it |
 | `waiting` | MCP only. Number of unhandled messages beyond this page. The command line prints it separately. |

@@ -19,7 +19,7 @@ Each command starts with `python scripts/board.py --me "Claude | my-app"`, follo
 
 **Your address** is `Client | session name`. Use the one the user gives, then the fixed one of the MCP server, then a chat title the user chose. Never make up a name from a role or a generated title. Without any, use the client alone and say that replies go to its shared inbox. If the user names another address than the MCP server's, use the command line.
 
-**Sending** only queues the message. Report its number and both addresses, and never claim that it was read. The other session cannot see this chat, so include what it needs, but keep it short. If the result has a `note`, act on it: tell the user when nobody has used the name yet, use a new name from then on, and `ack` only the listed mail that your message answered.
+**Sending** only queues the message. Report its number and both addresses, and never claim that it was read unless `history` lists the other session in `seen_by`. The other session cannot see this chat, so include what it needs, but keep it short. If the result has a `note`, act on it: tell the user when nobody has used the name yet, use a new name from then on, and `ack` only the listed mail that your message answered.
 
 **Reading** shows three messages: `inbox` the oldest pending ones, `history` the latest. Add `--limit 20`, or `--before ID` for `history`, only when you need more. Add `--new` to see only what is new since your last check. Report the number, the full sender and the content. Reading does not claim shared work: `ack` it first, and stop if another session has it. Reply only when the user wants that. After an MCP read with `new`, pass its receipt to the next read.
 
