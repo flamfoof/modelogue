@@ -94,7 +94,7 @@ function stats(report) {
   if (!report) {
     usage.append(el("p","note","No usage report for this thread. New autonomous conversations record usage per turn."));
     const info = el("div","card");
-    info.append(el("h2","","Participants"),...participants(current).map(name => el("p","note",name)));
+    info.append(el("h2","","Participants"),...participants(current).map(name => el("p","note person",name)));
     $("stats").append(info);
     return;
   }
@@ -292,6 +292,20 @@ $("theme").onclick = () => {
   get("theme",name).catch(() => online(false));
 };
 theme(document.documentElement.dataset.theme);
+// Without a Nerd Font every icon is the same empty box, so two mirrored ones look alike.
+function drawsSymbols() {
+  const canvas = el("canvas"), pen = canvas.getContext("2d",{willReadFrequently:true});
+  canvas.width = canvas.height = 40;
+  pen.textBaseline = "middle";
+  pen.font = "24px "+getComputedStyle(document.documentElement).getPropertyValue("--symbols");
+  const [right,left] = ["\ue0b0","\ue0b2"].map(char => {
+    pen.clearRect(0,0,40,40);
+    pen.fillText(char,4,20);
+    return pen.getImageData(0,0,40,40).data.join();
+  });
+  return right !== left;
+}
+document.documentElement.toggleAttribute("data-symbols",drawsSymbols());
 async function themes() {
   try {
     const {names, chosen} = await get("themes"), select = $("colors");

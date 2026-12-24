@@ -8,6 +8,7 @@ import colorsys
 import json
 import os
 import re
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -26,6 +27,12 @@ ROLES = {"green": ("#5fd3ae", 140), "red": ("#ff9b94", 0), "amber": ("#f2bd72", 
          "codex": ("#5fd6c2", 178)}
 CHART = {"chart-read": ("#16a79d", 178), "chart-write": ("#f2a343", 42), "chart-output": ("#ad7dea", 300)}
 ACCENT = "#aca4ff"
+# Which segments supply an icon, and where the dashboard shows it.
+ICONS = {"folder": (("path",), "#folder"), "time": (("time",), "time"),
+         "people": (("session", "os", "shell"), "#stats .person"),
+         "running": (("executiontime",), ".pill.running"), "error": (("status", "exit"), ".pill.error")}
+ARROW = ".pill{border-radius:0;padding:4px 17px;clip-path:polygon(" \
+        "0 0,calc(100% - 9px) 0,100% 50%,calc(100% - 9px) 100%,0 100%,9px 50%)}"
 LIMIT = 1_000_000
 
 
@@ -151,6 +158,48 @@ def colors(theme):
     return pool, accent
 
 
+def segments(theme):
+    blocks = theme.get("blocks")
+    for block in blocks if isinstance(blocks, list) else []:
+        items = block.get("segments") if isinstance(block, dict) else None
+        yield from (item for item in items or [] if isinstance(item, dict)) if isinstance(items, list) else ()
+
+
+def icon(value):
+    """Return the first icon in a template, or None. Powerline separators and box drawing are not icons."""
+    if not isinstance(value, str):
+        return None
+    for char in re.sub(r"\{\{.*?\}\}|</?[^<>]*>", "", value, flags=re.DOTALL):
+        code = ord(char)
+        private = 0xE000 <= code <= 0xF8FF or 0xF0000 <= code <= 0x10FFFD
+        if (private or unicodedata.category(char) == "So") and not (
+                0xE0B0 <= code <= 0xE0D7 or 0x2500 <= code <= 0x257F or 0x2800 <= code <= 0x28FF):
+            return char
+    return None
+
+
+def symbols(theme):
+    """Return the theme's icon for each place in the dashboard that has a matching segment."""
+    found = {}
+    for name, (kinds, _) in ICONS.items():
+        for kind in kinds:
+            for item in segments(theme):
+                if item.get("type") != kind or name in found:
+                    continue
+                options = item.get("options") or item.get("properties")
+                own = icon(options.get("folder_icon")) if kind == "path" and isinstance(options, dict) else None
+                char = own or icon(item.get("template"))
+                if char:
+                    found[name] = char
+    return found
+
+
+def pointed(theme):
+    """Tell whether the path segment ends in a Powerline arrow."""
+    path = next((item for item in segments(theme) if item.get("type") == "path"), {})
+    return any("\ue0b0" in str(path.get(key) or "") for key in ("powerline_symbol", "trailing_diamond"))
+
+
 def nearest(pool, hue, default, taken=()):
     """Return the theme's color closest to a hue, or the default if none has that hue."""
     best = None
@@ -204,8 +253,19 @@ def variables(theme, dark):
 
 
 def stylesheet(theme):
-    """Return rules for both modes, so switching between them needs no request."""
+    """Return rules for both modes, so switching between them needs no request.
+
+    The page sets data-symbols only when it can draw Nerd Font icons."""
     rules = [":root[data-theme=" + mode + "]{" + ";".join(
         f"--{name}:{value}" for name, value in variables(theme, mode == "dark").items()) + "}"
         for mode in ("dark", "light")]
+    for name, char in symbols(theme).items():
+        # The space ends the escape. The empty text after the slash keeps icons away from screen readers.
+        content = f'"\\{ord(char):x} "'
+        rules.append(f":root[data-symbols] {ICONS[name][1]}::before{{content:{content};content:{content} / \"\";"
+                     "font-family:var(--symbols);width:auto;height:auto;background:none;margin-right:.45em}")
+    if "folder" in symbols(theme):
+        rules.append(":root[data-symbols] #folder{display:inline}")
+    if pointed(theme):
+        rules.append(":root[data-theme] " + ARROW)
     return "\n".join(rules) + "\n"

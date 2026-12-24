@@ -57,6 +57,22 @@ class PoshTest(unittest.TestCase):
         css = posh.stylesheet(theme({"type": "path", "foreground": "#aabbcc", "background": "red;}body{display:none"}))
         self.assertRegex(css, r"\A(:root\[data-theme=(dark|light)\]\{(--[a-z-]+:#[0-9a-f]{6};?)+\}\n){2}\Z")
 
+    def test_symbols_are_mapped_by_segment(self):
+        sample = theme({"type": "path", "foreground": "#aabbcc", "style": "powerline", "powerline_symbol": "\ue0b0",
+                        "template": "\ue0b1 {{ .Path }}", "options": {"folder_icon": "\ue5fe "}},
+                       {"type": "time", "template": "<#ffffff>\uf017</> {{ if .X }}\uf073{{ end }}"},
+                       {"type": "status", "template": "\U000f0159 {{ .Code }}"},
+                       {"type": "session", "template": "{{ .UserName }} \u2500"})
+        # Separators, box drawing and anything inside a template are not icons.
+        self.assertEqual(posh.symbols(sample), {"folder": "\ue5fe", "time": "\uf017", "error": "\U000f0159"})
+        css = posh.stylesheet(sample)
+        self.assertIn(r'time::before{content:"\f017 "', css)
+        self.assertIn(r'content:"\f0159 "', css)
+        self.assertIn("clip-path", css)
+        self.assertNotIn("clip-path", posh.stylesheet(SAMPLE))
+        self.assertTrue(css.isascii())
+        self.assertTrue(all(line.startswith(":root[data-") for line in css.splitlines()))
+
     def test_unusable_themes_are_refused(self):
         loop = theme({"type": "path", "foreground": "p:a"}, palette={"a": "p:b", "b": "p:a"})
         for sample in ({}, loop, theme({"type": "path", "foreground": "transparent"})):

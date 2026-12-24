@@ -28,7 +28,7 @@ A discussion with no update for over three minutes is shown as interrupted.
 
 If you use [Oh My Posh](https://ohmyposh.dev), the dashboard can take its colors from any of your prompt themes. It lists the themes in the folder named by `POSH_THEMES_PATH`, the file named by `POSH_THEME`, and any you put in `.modelogue/themes` in your home folder. Without a theme file, the list is hidden.
 
-A prompt theme does not describe a whole page, so its colors are matched by meaning.
+A prompt theme does not describe a whole page, so its colors and icons are matched by meaning.
 
 | Dashboard | Theme color |
 |---|---|
@@ -36,5 +36,10 @@ A prompt theme does not describe a whole page, so its colors are matched by mean
 | Background | A tint of the most used dark color |
 | Agreed, error and limit labels | The closest green, red and yellow |
 | Claude, Codex and the token chart | The closest orange, teal, yellow and purple |
+| Icons for the inbox, dates and participants | The `path`, `time`, and `session` or `os` icons |
+| Icons for running and failed discussions | The `executiontime` and `status` icons |
+| Pointed status labels | A `path` segment that ends in a Powerline arrow |
+
+Icons need a [Nerd Font](https://www.nerdfonts.com) installed on the computer. Without one they are left out, instead of showing empty boxes. With one, icons inside messages are shown too.
 
 Where a theme has nothing close, the usual color stays. Colors are made lighter or darker when text would be hard to read, so they can differ slightly from your prompt. Every theme works in dark and light mode. JSON files work as they are. TOML files need Python 3.11 or later, and YAML files need `python -m pip install pyyaml`. The files are only read, and Oh My Posh itself is never started.
