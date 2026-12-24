@@ -174,6 +174,17 @@ class AdapterTest(Disposable):
         with self.assertRaisesRegex(AssertionError, f"already answered in #{answer}"):
             undo(sender)
 
+    def test_undone_mail_follows_a_rename(self):
+        lead = "Claude | lead"
+        for number, undoer in ((1, lead), (2, "Codex | new")):
+            self.open(lead).send("Codex | old", "job")
+        self.cli("Codex | old", "ack", 1)
+        self.cli("Codex | old", "ack", 2)
+        self.cli("Codex | old", "rename", "Codex | new")
+        self.cli(lead, "ack", 1, "--undo")
+        self.cli("Codex | new", "ack", 2, "--undo")
+        self.assertEqual([row["id"] for row in self.cli("Codex | new", "inbox")], [1, 2])
+
     def test_a_group_member_can_undo_only_their_own_ack(self):
         a, b, c = map(self.open, (A, B, C))
         root = a.send(B, "Hello", copies=[C])["thread"]
@@ -181,6 +192,15 @@ class AdapterTest(Disposable):
         c.ack(root)
         self.cli(B, "ack", str(root), "--undo")
         self.assertEqual((ids(b.inbox()), ids(c.inbox())), ([root], []))
+        # The sender has no copy to give back, and an answer stays an answer.
+        with self.assertRaisesRegex(AssertionError, "own message"):
+            self.cli(A, "ack", str(root), "--undo")
+        self.assertEqual(ids(a.inbox()), [])
+        with self.assertRaisesRegex(AssertionError, "not claimed"):
+            self.cli(B, "ack", str(root), "--undo")
+        answer = b.reply(root, "Hi")["queued"]
+        with self.assertRaisesRegex(AssertionError, f"already answered in #{answer}"):
+            self.cli(B, "ack", str(root), "--undo")
 
     def test_a_sender_learns_who_has_seen_a_message(self):
         lead, qa, other = "Claude | lead", "Claude | qa", "Codex | other"
@@ -195,7 +215,8 @@ class AdapterTest(Disposable):
         # Only the sender needs it, and an answer says more.
         self.assertNotIn("seen_by", json.dumps(self.cli(qa, "history")))
         self.cli(qa, "rename", "Claude | tester")
-        self.assertEqual(seen(), [["Claude | tester"]])
+        self.cli("claude | TESTER", "inbox")
+        self.assertEqual([[name.lower() for name in names] for names in seen()], [["claude | tester"]])
         self.cli("Claude | tester", "reply", 1, "done")
         self.assertEqual(seen()[0], None)
         # The same for other ways of reading, a shared inbox and a group.

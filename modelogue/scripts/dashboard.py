@@ -55,7 +55,8 @@ def threads(db):
         shown = dict(db.execute("""WITH RECURSIVE chain(root, id) AS (
             SELECT id,id FROM messages WHERE reply_to IS NULL
             UNION ALL SELECT root,m.id FROM messages m JOIN chain c ON m.reply_to=c.id
-        ) SELECT root, count(*) FROM chain JOIN views ON message_id=id GROUP BY root"""))
+        ) SELECT root, count(*) FROM chain JOIN views ON message_id=id
+            WHERE (SELECT handled_by IS NULL FROM messages WHERE id=message_id) GROUP BY root"""))
         for item in items:
             if item["id"] in shown:
                 item["shown"] = shown[item["id"]]
@@ -519,7 +520,7 @@ def main():
     parser.add_argument("--open", action="store_true",
                         help="Open the browser, reusing a dashboard that is already running")
     parser.add_argument("--stop", action="store_true", help="Stop the dashboard that is running, then exit")
-    parser.add_argument("--shortcut", action="store_true", help="Add a desktop shortcut that does the same, then exit")
+    parser.add_argument("--shortcut", action="store_true", help="Add a desktop shortcut for --open, then exit")
     args = parser.parse_args()
     try:
         if args.shortcut:
@@ -533,21 +534,26 @@ def main():
             raise ValueError("Run a Modelogue board command first to create the local database.")
     except (ValueError, OSError) as error:
         launch.fail(str(error))
-    if args.open and launch.reuse(opened):
+    address = launch.reuse(opened)
+    if address:
         board.close()
+        if sys.stdout:
+            print(address)
+        if args.open:
+            launch.show(address)
         return
     notes = Notes(scopes.home() / "dashboard.json")
-    replaced = args.open and launch.retire()
-    first = args.open or not launch.running()
-    server, address = dashboard(board, opened, notes.path, notes.port() if first else 0, 5 if replaced else 0)
+    server, address = dashboard(board, opened, notes.path, notes.port(), 5 if launch.retire() else 0)
     with server:
-        if first:  # Leave the address of a dashboard that is still running for --open and --stop.
+        try:
             launch.share(address)
+            notes.keep(server.server_port)
+        except OSError:  # Reading works in a sandbox too, but the next start cannot find this dashboard.
+            pass
         if sys.stdout:  # A shortcut starts without a terminal.
             print(address, flush=True)
         if args.open:
-            notes.keep(server.server_port)
-            launch.show(address, opened)
+            launch.show(f"{address}#{opened}")
         threading.Thread(target=launch.stop_when_unused, args=(server,), daemon=True).start()
         try:
             server.serve_forever()

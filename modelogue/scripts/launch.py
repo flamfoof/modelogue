@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import webbrowser
+from http.client import HTTPException
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -59,8 +60,8 @@ def share(address):
     os.replace(draft, record())
 
 
-def show(address, place):
-    webbrowser.open(f"{address}#{place}")
+def show(address):
+    webbrowser.open(address)
 
 
 def running():
@@ -72,17 +73,14 @@ def running():
             return None
         with build_opener(ProxyHandler({})).open(address, timeout=3) as response:
             return known if b"Modelogue" in response.read() else None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
 def reuse(place):
-    """Open the dashboard that is already running and return True, or return False."""
+    """Return the address of a dashboard of this version that is already running, or None."""
     known = running()
-    if not known or known["build"] != build():
-        return False
-    show(known["address"], place)
-    return True
+    return f"{known['address']}#{place}" if known and known["build"] == build() else None
 
 
 def leave(address):
@@ -93,7 +91,7 @@ def leave(address):
     try:
         with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
             return response.status == 204
-    except OSError:
+    except (OSError, HTTPException):
         return False
 
 

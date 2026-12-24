@@ -170,11 +170,11 @@ Show or change the model settings for discussions.
 
 ## Dashboard
 
-`python modelogue/scripts/dashboard.py` prints the dashboard's address. It stops an hour after its last page is closed. See [Dashboard](dashboard.md).
+`python modelogue/scripts/dashboard.py` prints the dashboard's address. If one is running already, it prints that address and ends. A dashboard stops an hour after its last page is closed. See [Dashboard](dashboard.md).
 
 | Option | Meaning |
 |---|---|
-| `--open` | Open the browser too. Reuses a dashboard that is already running. |
+| `--open` | Open the browser too |
 | `--stop` | Stop the dashboard that is running, then exit |
 | `--shortcut` | Add a shortcut that runs `--open` for the current folder, then exit. Windows desktop or Linux application menu. |
 

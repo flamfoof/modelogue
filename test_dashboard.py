@@ -159,7 +159,7 @@ class DashboardTest(unittest.TestCase):
         board.mailboxes.viewed(self.db, B, dashboard.messages(self.db, 1))
         self.assertEqual((marks(), dashboard.threads(self.db)[0]["shown"]), ([[B]], 1))
         self.db.execute("UPDATE messages SET handled_by=?", (B,))
-        self.assertEqual(marks(), [None])
+        self.assertEqual((marks(), "shown" in dashboard.threads(self.db)[0]), ([None], False))  # Nothing to redraw.
 
     def test_unknown_root(self):
         self.interleave()

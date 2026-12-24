@@ -109,9 +109,9 @@ def add_views(db, me, rows):
     """Add who has seen a message to the rows its sender still waits on."""
     for row in rows:
         if row["sender"].lower() == me.lower() and not row["handled_by"]:
-            seen = {current(db, name) for name, in db.execute("SELECT address FROM views WHERE message_id=?", (row["id"],))}
+            seen = [current(db, name) for name, in db.execute("SELECT address FROM views WHERE message_id=?", (row["id"],))]
             if seen:
-                row["seen_by"] = sorted(seen)
+                row["seen_by"] = sorted({name.lower(): name for name in seen}.values())
     return rows
 
 

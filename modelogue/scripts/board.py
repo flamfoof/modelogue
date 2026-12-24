@@ -249,7 +249,7 @@ def run(db, args):
         group = db.execute("SELECT root_id FROM group_mail WHERE member=? AND message_id=?",
                            (args.me, args.id)).fetchone()
         if getattr(args, "undo", False):
-            return unclaim(db, args, inboxes, group)
+            return unclaim(db, args, group)
         if group:
             db.execute("UPDATE group_mail SET handled=1 WHERE member=? AND message_id=?", (args.me, args.id))
             if args.action == "ack":
@@ -276,24 +276,33 @@ def run(db, args):
     return {"queued": sent.lastrowid, "from": args.me, "to": args.to}
 
 
-def unclaim(db, args, inboxes, group):
+def unclaim(db, args, group):
     """Make a handled message pending again, for example when the session that claimed it has stopped."""
-    if group:
-        db.execute("UPDATE group_mail SET handled=0 WHERE member=? AND message_id=?", (args.me, args.id))
-        return {"id": args.id, "handled_by": None}
+    mine = mailboxes.names(db, args.me)
     row = db.execute("SELECT sender, recipient, handled_by FROM messages WHERE id = ?", (args.id,)).fetchone()
-    mine = [name.lower() for name in mailboxes.names(db, args.me)]
-    if not row or row[0].lower() not in mine and row[1].lower() not in map(str.lower, inboxes):
+    same = {name.lower() for name in mine}
+    if not row or not group and not {row[0].lower(), row[1].lower()} & {*same, args.me.split(" | ")[0].lower()}:
         raise ValueError(f"#{args.id} is missing or addressed elsewhere")
-    sender, _, claimer = row
+    sender, recipient, claimer = row
+    if group:
+        if sender.lower() in same:
+            raise ValueError(f"#{args.id} is your own message. In a group, each member undoes their own ack")
+        claimer = db.execute("SELECT handled FROM group_mail WHERE member=? AND message_id=?", (args.me, args.id)).fetchone()[0]
     if not claimer:
         raise ValueError(f"#{args.id} is not claimed")
-    if claimer.lower() not in mine and sender.lower() not in mine:
+    if not group and not {claimer.lower(), sender.lower()} & same:
         raise ValueError(f"Only {claimer} or {sender} can undo this claim")
-    answer = db.execute("SELECT id FROM messages WHERE reply_to = ?", (args.id,)).fetchone()
+    # In a group, only this member's own answer counts.
+    only = f" AND {mailboxes.among('sender', mine)}" if group else ""
+    answer = db.execute("SELECT id FROM messages WHERE reply_to = ?" + only, (args.id, *(mine if group else ()))).fetchone()
     if answer:
         raise ValueError(f"#{args.id} was already answered in #{answer[0]}")
-    db.execute("UPDATE messages SET handled_by = NULL WHERE id = ?", (args.id,))
+    if group:
+        db.execute("UPDATE group_mail SET handled=0 WHERE member=? AND message_id=?", (args.me, args.id))
+    else:
+        # A rename moved only mail that was pending at the time.
+        db.execute("UPDATE messages SET handled_by = NULL, recipient = ? WHERE id = ?",
+                   (mailboxes.current(db, recipient), args.id))
     return {"id": args.id, "handled_by": None}
 
 

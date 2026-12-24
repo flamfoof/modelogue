@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 """Check one-click launch without opening a browser or touching the real desktop."""
+import contextlib
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -38,19 +40,17 @@ class LaunchTest(unittest.TestCase):
         return server, address, worker
 
     def test_a_running_dashboard_is_reused(self):
-        self.assertFalse(launch.reuse("inbox"))
+        self.assertIsNone(launch.reuse("inbox"))
         server, address, worker = self.serve()
         launch.share(address)
-        self.assertTrue(launch.reuse("inbox"))
-        self.opened.assert_called_once_with(address + "#inbox")
+        self.assertEqual(launch.reuse("inbox"), address + "#inbox")
         for change in (dict(build="older"), dict(address="http://example.com/"), dict(address=None)):
             launch.record().write_text(json.dumps({"address": address, "build": launch.build(), **change}), encoding="utf-8")
-            self.assertFalse(launch.reuse("inbox"), change)
+            self.assertIsNone(launch.reuse("inbox"), change)
         launch.share(address)
         server.shutdown()
         server.server_close()
-        self.assertFalse(launch.reuse("inbox"))
-        self.assertEqual(self.opened.call_count, 1)
+        self.assertIsNone(launch.reuse("inbox"))
 
     def test_an_older_dashboard_hands_over_its_port(self):
         import sqlite3
@@ -79,29 +79,53 @@ class LaunchTest(unittest.TestCase):
 
     def run_dashboard(self, *options):
         env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
-        return subprocess.Popen([sys.executable, launch.SCRIPT, *options], cwd=self.home, env=env,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        started = subprocess.Popen([sys.executable, launch.SCRIPT, *options], cwd=self.home, env=env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        self.addCleanup(lambda: started.poll() is None and started.kill())
+        return started
 
     def test_stop_ends_a_dashboard_from_another_terminal(self):
         env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
         subprocess.run([sys.executable, launch.SCRIPT.with_name("board.py"), "--me", "Claude | a", "send", "Claude | b", "Hi"],
                        cwd=self.home, env=env, check=True, capture_output=True)
         started = self.run_dashboard()
-        self.addCleanup(lambda: started.poll() is None and started.kill())
         address = started.stdout.readline().strip()
         self.assertEqual(json.loads(launch.record().read_text(encoding="utf-8"))["address"], address)
-        # A second one leaves the first where --open and --stop find it.
-        second = self.run_dashboard()
-        self.addCleanup(lambda: second.poll() is None and second.kill())
-        second.stdout.readline()
-        self.assertEqual(launch.running()["address"], address)
+        # The next one gets the same port, so an open page can tell that it was replaced.
+        kept = json.loads((self.home / ".modelogue/dashboard.json").read_text(encoding="utf-8"))["port"]
+        self.assertIn(f":{kept}/", address)
+        # A second one would be easy to forget, so the command points to the first.
+        again, _ = self.run_dashboard().communicate(timeout=30)
+        self.assertTrue(again.startswith(address + "#"), again)
         self.assertEqual(self.run_dashboard("--stop").communicate(timeout=30)[0].strip(), "Stopped the dashboard")
         started.communicate(timeout=10)
         self.assertEqual(started.returncode, 0)
-        self.assertIsNone(second.poll())
-        second.kill()
-        second.communicate()
         self.assertEqual(self.run_dashboard("--stop").communicate(timeout=30)[0].strip(), "No dashboard is running")
+
+    def test_another_program_on_the_old_port_is_not_a_dashboard(self):
+        with socket.create_server(("127.0.0.1", 0)) as other:
+            def talk():
+                for _ in range(2):
+                    with contextlib.suppress(OSError):
+                        client, _ = other.accept()
+                        client.recv(1000)
+                        client.sendall(b"220 mail ready\r\n")
+                        client.close()
+            threading.Thread(target=talk, daemon=True).start()
+            address = f"http://127.0.0.1:{other.getsockname()[1]}/x/"
+            launch.share(address)
+            self.assertIsNone(launch.running())
+            self.assertFalse(launch.leave(address))
+
+    def test_a_dashboard_starts_where_it_cannot_save_its_address(self):
+        import sqlite3
+        done = mock.Mock(side_effect=KeyboardInterrupt)
+        with mock.patch.object(launch, "share", side_effect=PermissionError), mock.patch("builtins.print") as shown, \
+                mock.patch.object(dashboard, "boards", return_value=(sqlite3.connect(":memory:"), "x")), \
+                mock.patch.object(dashboard.ThreadingHTTPServer, "serve_forever", done), \
+                mock.patch.object(sys, "argv", ["dashboard.py"]):
+            dashboard.main()
+        self.assertIn("http://127.0.0.1:", shown.call_args.args[0])
 
     def test_stop_reports_a_dashboard_that_refuses(self):
         server, address, worker = self.serve()
