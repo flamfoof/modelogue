@@ -264,7 +264,9 @@ $("inboxes").onclick = async () => {
 };
 async function places() {
   try {
-    const items = await get("places"), select = $("place"), chosen = select.value;
+    const items = await get("places"), select = $("place");
+    // The address can name the inbox to start with.
+    const chosen = select.value || items.find(item => item.id === location.hash.slice(1))?.id;
     const total = items.reduce((sum,item) => sum+item.unread,0);
     document.title = (total ? "("+(total > 99 ? "99+" : total)+") " : "")+"Modelogue · Conversations";
     const elsewhere = items.filter(item => item.unread && item.id !== (chosen || items.find(i => i.open)?.id)).length;

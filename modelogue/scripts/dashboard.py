@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: MPL-2.0
 """Loopback dashboard for every Modelogue inbox of the current user. It never changes mail."""
+import argparse
 import json
 import os
 import secrets
 import sqlite3
+import sys
 import threading
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import launch
 import mailboxes
 import posh
 import scopes
@@ -190,9 +193,11 @@ def dashboard(db, opened=None, notes=None):
     # Read once, so updating Modelogue cannot give an open dashboard a newer page than its server.
     assets = {route: ((site / name).read_bytes(), mime) for route, name, mime in (
         ("", "dashboard.html", "text/html"), ("style.css", "style.css", "text/css"),
-        ("app.js", "app.js", "text/javascript"))}
+        ("app.js", "app.js", "text/javascript"), ("icon.ico", "icon.ico", "image/x-icon"))}
 
     class Server(ThreadingHTTPServer):
+        used = True
+
         def server_close(self):
             super().server_close()
             with lock:
@@ -206,7 +211,9 @@ def dashboard(db, opened=None, notes=None):
             pass  # The URL contains the local access key.
 
         def allowed(self, url):
-            return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}" and url.path.startswith(prefix)
+            valid = self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}" and url.path.startswith(prefix)
+            self.server.used = self.server.used or valid
+            return valid
 
         def do_POST(self):
             """Save the reader's own marks. Nothing here can change mail."""
@@ -312,7 +319,7 @@ def dashboard(db, opened=None, notes=None):
                 self.send_error(404)
                 return
             self.send_response(200)
-            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Type", mime if mime.startswith("image/") else mime + "; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -326,17 +333,38 @@ def dashboard(db, opened=None, notes=None):
     return server, f"http://127.0.0.1:{server.server_port}{prefix}"
 
 
-if __name__ == "__main__":
+def main():
+    parser = argparse.ArgumentParser(description="Read Modelogue conversations in your browser.")
+    parser.add_argument("--open", action="store_true",
+                        help="Open the browser, reusing a dashboard that is already running. Stops an hour after the "
+                             "last page is closed")
+    parser.add_argument("--shortcut", action="store_true", help="Add a desktop shortcut that does the same, then exit")
+    args = parser.parse_args()
     try:
+        if args.shortcut:
+            print(f"Created {launch.shortcut()}")
+            return
         board, opened = boards()
+        if not board:
+            raise ValueError("Run a Modelogue board command first to create the local database.")
     except (ValueError, OSError) as error:
-        raise SystemExit(str(error))
-    if not board:
-        raise SystemExit("Run a Modelogue board command first to create the local database.")
+        launch.fail(str(error))
+    if args.open and launch.reuse(opened):
+        board.close()
+        return
     server, address = dashboard(board, opened, scopes.home() / "dashboard.json")
     with server:
-        print(address, flush=True)
+        if sys.stdout:  # A shortcut starts without a terminal.
+            print(address, flush=True)
+        if args.open:
+            launch.share(address)
+            launch.show(address, opened)
+            threading.Thread(target=launch.stop_when_unused, args=(server,), daemon=True).start()
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+
+
+if __name__ == "__main__":
+    main()

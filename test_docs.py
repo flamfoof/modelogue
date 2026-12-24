@@ -63,7 +63,7 @@ class DocsTest(unittest.TestCase):
             self.assertTrue(section, command)
             for option in options("board.py", "--me", "A", command):
                 self.assertIn(f"`{option}", section[1], f"{command} {option}")
-        for script in ("guided_setup.py", "mcp_server.py", "benchmark.py"):
+        for script in ("guided_setup.py", "mcp_server.py", "benchmark.py", "dashboard.py"):
             for option in options(script):
                 self.assertIn(f"`{option}", reference, f"{script} {option}")
 

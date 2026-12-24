@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Check one-click launch without opening a browser or touching the real desktop."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "modelogue/scripts"))
+import dashboard
+import launch
+
+
+class LaunchTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name).resolve()
+        (self.home / ".modelogue").mkdir()
+        for patch in (mock.patch.object(Path, "home", return_value=self.home),
+                      mock.patch.object(launch.webbrowser, "open")):
+            self.opened = patch.start()
+            self.addCleanup(patch.stop)
+
+    def serve(self):
+        import sqlite3
+        server, address = dashboard.dashboard(sqlite3.connect(":memory:", check_same_thread=False))
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(server.server_close)
+        return server, address, worker
+
+    def test_a_running_dashboard_is_reused(self):
+        self.assertFalse(launch.reuse("inbox"))
+        server, address, worker = self.serve()
+        launch.share(address)
+        self.assertTrue(launch.reuse("inbox"))
+        self.opened.assert_called_once_with(address + "#inbox")
+        for change in (dict(build="older"), dict(address="http://example.com/"), dict(address=None)):
+            launch.record().write_text(json.dumps({"address": address, "build": launch.build(), **change}), encoding="utf-8")
+            self.assertFalse(launch.reuse("inbox"), change)
+        launch.share(address)
+        server.shutdown()
+        server.server_close()
+        self.assertFalse(launch.reuse("inbox"))
+        self.assertEqual(self.opened.call_count, 1)
+
+    def test_an_unused_dashboard_stops(self):
+        server, address, worker = self.serve()
+        launch.stop_when_unused(server, minutes=0.01, step=0.2)
+        worker.join(5)
+        self.assertFalse(worker.is_alive())
+
+    @unittest.skipUnless(os.name == "nt" or sys.platform.startswith("linux"), "No shortcuts here")
+    def test_shortcut(self):
+        start = self.home / "it's 100% & $HOME"
+        start.mkdir()
+        with mock.patch.object(Path, "cwd", return_value=start):
+            path = Path(launch.shortcut(self.home))
+            self.assertTrue(path.is_file())
+            self.assertEqual(launch.shortcut(self.home), str(path))  # Its own shortcut can be renewed.
+        if os.name == "nt":
+            script = "$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LINK);$l.Arguments;$l.WorkingDirectory"
+            shown = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], capture_output=True,
+                                   encoding="utf-8", env=dict(os.environ, LINK=str(path))).stdout.splitlines()
+            self.assertEqual(shown[0], f'"{launch.SCRIPT}" --open')
+            self.assertEqual(Path(shown[1]).name, start.name)
+        else:
+            entry = path.read_text(encoding="utf-8")
+            self.assertIn(f"Path={start}\n", entry)
+            self.assertIn(f'"{launch.SCRIPT}" --open\n', entry)
+            self.assertEqual(launch.quoted('a"b%$c'), r'"a\\"b%%\\$c"')
+            path.write_text("[Desktop Entry]\nName=Other\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                launch.shortcut(self.home)
+
+    def test_errors_are_shown(self):
+        env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
+        result = subprocess.run([sys.executable, launch.SCRIPT, "--open"], cwd=self.home, env=env,
+                                capture_output=True, encoding="utf-8", timeout=30)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Run a Modelogue board command first", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

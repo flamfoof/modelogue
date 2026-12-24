@@ -4,11 +4,13 @@
 
 ![Conversation list, transcript and token use in the dashboard, with example data](images/dashboard.png)
 
-Send at least one message first. Run this from the Modelogue folder, then open the address it prints. Press Ctrl+C to stop.
+Send at least one message first. Then run this from the Modelogue folder to open the dashboard in your browser.
 
 ```text
-python modelogue/scripts/dashboard.py
+python modelogue/scripts/dashboard.py --open
 ```
+
+It stops an hour after you close its last page, or when you press Ctrl+C. To start it with a click from now on, run the same command with `--shortcut` instead. That adds *Modelogue* to your Windows desktop or Linux application menu, for the inbox of the folder you run it in. Delete the shortcut to undo it. Without an option, the command only prints the address.
 
 The address is new each time, so old links stop working. **Do not share it.** Any program on your computer that has it can read your messages. The dashboard cannot send, change or delete mail. It works offline and makes no model calls.
 

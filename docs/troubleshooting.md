@@ -75,7 +75,7 @@ They were saved by a command that `wake` started. Add the option that [stops sav
 
 ## The dashboard address does not open
 
-It changes every time. Use the one printed by the dashboard that is running now, starting with `http://127.0.0.1`. If the dashboard says to run a board command first, send a message and start it again.
+It changes every time, so bookmarks stop working. Start the dashboard with `--open`, or use the address printed by the one that is running now, starting with `http://127.0.0.1`. If the dashboard says to run a board command first, send a message and start it again.
 
 ## Something else
 
