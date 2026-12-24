@@ -113,6 +113,7 @@ function list() {
     heading = name;
     const b = el("button","thread"+(isNew(t) ? " unread" : "")+(t.muted ? " muted" : ""));
     b.setAttribute("aria-current", t.id === current?.id);
+    b.dataset.id = t.id;
     b.title = participants(t).join(" / ");
     const line = row(envelope(isNew(t)),el("strong","",title(t)));
     if (t.pinned || t.muted) line.append(el("span","mark",[t.pinned && "Pinned",t.muted && "Muted"].filter(Boolean).join(" · ")));
@@ -406,6 +407,37 @@ $("search").oninput = () => {
   clearTimeout(typing);
   typing = setTimeout(search,200);
 };
+const press = name => $("filters").querySelector(`[data-filter=${name}]`).click();
+function step(by) {
+  const items = [...$("list").querySelectorAll(".thread")];
+  // The clicked conversation counts before it has loaded, so quick presses move on.
+  const at = items.findIndex(b => +b.dataset.id === (opened ?? current?.id));
+  const next = items[at < 0 ? 0 : at+by];
+  if (!next) return;
+  next.scrollIntoView({block:"nearest"});
+  next.click();
+}
+const keys = {
+  j: () => step(1),
+  k: () => step(-1),
+  "/": () => $("search").focus(),
+  u: () => press(filter === "unread" ? "all" : "unread"),
+  p: () => current && flag(current.id,"pinned",!current.pinned),
+  m: () => current && flag(current.id,"muted",!current.muted),
+  "?": () => $("shortcuts").showModal(),
+};
+addEventListener("keydown",e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || document.querySelector("dialog[open]")) return;
+  if (e.key === "Escape" && e.target === $("search")) {
+    $("search").value = "";
+    $("search").blur();
+    search();
+  } else if (!e.target.matches("input,select,textarea") && Object.hasOwn(keys,e.key) && (!e.repeat || "jk".includes(e.key))) {
+    e.preventDefault();
+    keys[e.key]();
+  }
+});
+$("help").onclick = keys["?"];
 $("filters").onclick = e => {
   if (!e.target.dataset.filter) return;
   filter = e.target.dataset.filter;

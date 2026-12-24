@@ -28,6 +28,10 @@
     <form method="dialog" class="row spread"><h2 id="directoryTitle">Inboxes</h2><button>Close</button></form>
     <div id="boxes" aria-live="polite"></div>
   </dialog>
+  <dialog id="shortcuts" aria-labelledby="shortcutsTitle">
+    <form method="dialog" class="row spread"><h2 id="shortcutsTitle">Keyboard shortcuts</h2><button>Close</button></form>
+    <dl><dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next or previous conversation</dd><dt><kbd>/</kbd></dt><dd>Search. <kbd>Esc</kbd> clears it</dd><dt><kbd>u</kbd></dt><dd>Show only unread, or all again</dd><dt><kbd>p</kbd></dt><dd>Pin or unpin</dd><dt><kbd>m</kbd></dt><dd>Mute or unmute</dd><dt><kbd>?</kbd></dt><dd>Show this list</dd></dl>
+  </dialog>
   <main>
     <nav aria-label="Conversation list">
       <div class="row"><h2>Conversations</h2><span class="count" id="total">0</span><select id="group" aria-label="Group conversations" title="Group conversations"><option value="day">By day</option><option value="session">By session</option><option value="none">No groups</option></select><button id="readAll" title="Mark all conversations as read" hidden>Read all</button></div>
@@ -41,7 +45,7 @@
     <section id="thread" aria-label="Selected conversation">
       <div id="heading"></div>
       <div id="scroll"><button id="older" hidden>Load earlier messages</button><div id="messages"></div></div>
-      <footer><span id="shown"></span><span>Read-only · Local board</span></footer>
+      <footer><span id="shown"></span><span>Read-only · Local board · <button id="help">Shortcuts</button></span></footer>
     </section>
     <aside aria-label="Conversation insights" id="stats"></aside>
   </main>

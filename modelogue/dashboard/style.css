@@ -7,8 +7,8 @@ button,input{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer}
 button:hover{color:var(--blue)}
 #inboxes{margin-left:6px;color:var(--blue);font-weight:600}
-#directory{width:min(490px,94vw);max-height:75dvh;border:1px solid var(--line);border-radius:16px;padding:22px;color:inherit}
-#directory::backdrop{background:var(--backdrop)}
+dialog{width:min(490px,94vw);max-height:75dvh;border:1px solid var(--line);border-radius:16px;padding:22px;color:inherit}
+dialog::backdrop{background:var(--backdrop)}
 #boxes{margin-top:14px;overflow-wrap:anywhere}
 #boxes .row{border-top:1px solid var(--line);margin:12px 0 4px;padding-top:12px}
 #boxes small{color:var(--muted)}
@@ -114,7 +114,7 @@ footer{font-size:11px;padding:14px 24px;border-top:1px solid var(--line)}
 #folder{display:none;color:var(--blue);font-size:17px;margin:0 -8px 0 6px}
 #colors{max-width:170px;margin-left:10px}
 #place.unread{border-color:var(--blue)}
-#directory{background:var(--panel)}
+dialog{background:var(--panel)}
 #readAll{white-space:nowrap;font-size:12px;font-weight:600;color:var(--blue)}
 .envelope{flex:none;width:17px;height:17px;fill:none;stroke:var(--muted);stroke-width:1.8;stroke-linejoin:round;opacity:.55}
 .unread .envelope{stroke:var(--blue);fill:var(--soft);stroke-width:2.2;opacity:1}
@@ -136,6 +136,10 @@ footer{font-size:11px;padding:14px 24px;border-top:1px solid var(--line)}
 h3.group{margin:14px 12px 6px;font-size:11px;font-weight:650;letter-spacing:.6px;color:var(--muted)}
 h3.group:first-child{margin-top:2px}
 h3.group:empty{display:none}
+#shortcuts dl{display:grid;grid-template-columns:auto 1fr;gap:12px 20px;margin:18px 0 0;font-size:14px}
+#shortcuts dd{margin:0;color:var(--prose)}
+kbd{font:12px ui-monospace,Consolas,monospace;background:var(--chip);border:1px solid var(--line);border-radius:5px;padding:2px 7px}
+#help{color:var(--blue);font-size:inherit}
 .fresh{display:flex;align-items:center;gap:12px;color:var(--blue);font-size:12px;font-weight:650;padding-top:14px}
 .fresh:before,.fresh:after{content:"";flex:1;border-top:1px solid var(--blue)}
 mark{color:var(--text);background:var(--mark);border-radius:3px}
