@@ -176,6 +176,8 @@ def dashboard(db, opened=None, notes=None):
                     connection.close()
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30
+
         def log_message(self, *args):
             pass  # The URL contains the local access key.
 
@@ -186,16 +188,19 @@ def dashboard(db, opened=None, notes=None):
             """Save the reader's own marks. Nothing here can change mail."""
             url = urlsplit(self.path)
             route = url.path[len(prefix):]
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                size = 0
+            # Take the body even if it is refused. Windows can otherwise drop the connection before the answer arrives.
+            sent = self.rfile.read(size) if 0 < size <= 1_000_000 else b""
             # Browsers always send Origin with a POST, so another site cannot use a leaked address.
             if (not self.allowed(url) or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
                     or route not in ("seen", "theme", "colors")):
                 self.send_error(404)
                 return
             try:
-                size = int(self.headers.get("Content-Length", 0))
-                if not 0 < size <= 1_000_000:
-                    raise ValueError("Unexpected size")
-                body = json.loads(self.rfile.read(size))
+                body = json.loads(sent)
                 with lock:
                     if route == "theme":
                         notes.choose(body)
