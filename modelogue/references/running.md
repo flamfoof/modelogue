@@ -12,7 +12,7 @@ Everything here can use the user's quota. Do it only when the user asks in this 
 
 ## converse
 
-`converse --with "Claude | review" --turns 6 --budget 1200 --usage-limit 50000 "Task"` lets named Claude and Codex sessions settle one question. It needs tiktoken. The MCP tool is `discuss`. Ask for missing limits before you start.
+`converse --with "Claude | review" --turns 6 --budget 1200 --usage-limit 50000 "Task"` lets two named sessions settle one question. Each can be Claude or Codex, also both the same. It needs tiktoken. The MCP tool is `discuss`. Ask for missing limits before you start.
 
 - `--budget` caps the posted text including the task, `--agent-budget` each session's replies, and `--turns` the model calls. `--usage-limit` is checked after each call, so it can be exceeded.
 - `--cc` adds named Codex or Claude sessions. All must accept the same proposal.

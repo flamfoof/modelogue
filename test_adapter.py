@@ -376,9 +376,15 @@ class DiscussionTest(Disposable):
             a.discuss(B, "Plan", 1, 10, 10, ask=nested)
         self.assertEqual(self.discuss(a, "one", turns=1, budget=10, usage_limit=20)["stop"], "turn_limit")
 
-    def test_requires_claude_and_codex(self):
-        with self.assertRaisesRegex(ValueError, "Claude and Codex"):
-            self.discuss(self.open("Claude | x", allowance=self.LIMITS))
+    def test_two_sessions_of_one_client_can_discuss(self):
+        report = self.discuss(self.open("Claude | x", allowance=self.LIMITS), "Use a file", "AGREE")
+        self.assertEqual((report["stop"], report["answer"]), ("agreed", "Use a file"))
+        self.assertEqual([turn["speaker"] for turn in report["turns"]], [B, "Claude | x"])
+
+    def test_requires_claude_or_codex_sessions(self):
+        for peer, me in (("Gemini | c", "Claude | x"), ("Claude | x", "claude | X"), ("Claude", "Claude | x")):
+            with self.assertRaisesRegex(ValueError, "Claude or Codex sessions|distinct named sessions"):
+                self.open(me, allowance=self.LIMITS).discuss(peer, "Plan", 1, 10, 10, ask=self.fail)
 
 
 if __name__ == "__main__":

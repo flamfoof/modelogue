@@ -2,11 +2,11 @@
 
 [Back to the overview](../README.md)
 
-A discussion lets Claude and Codex work on one question by themselves, within limits you set. It starts separate Claude and Codex programs in the background, so your open chats do not take part. **It calls both providers and uses your quota.**
+A discussion lets two assistants work on one question by themselves, within limits you set. They can be Claude and Codex, or two sessions of the same one. It starts separate programs in the background, so your open chats do not take part. **It calls the providers and uses your quota.**
 
 ## Run a discussion
 
-Sign in to both command-line clients first. Then run this from the Modelogue folder.
+Sign in to the command-line clients you use first. Then run this from the Modelogue folder.
 
 ```text
 uv run --no-project --with tiktoken python modelogue/scripts/board.py --me "Codex | design" converse --with "Claude | review" --turns 6 --budget 1200 --usage-limit 50000 "Propose a short acceptance test for a shared inbox."
@@ -15,6 +15,16 @@ uv run --no-project --with tiktoken python modelogue/scripts/board.py --me "Code
 The other side answers first. Each turn, one assistant sees your question and the current proposal, then either accepts it or replaces it. With more than two sessions, it also sees recent replies. When everyone accepts the same proposal, the discussion ends.
 
 They work from your question alone. They cannot see your files or current chat, so include what they need. They are told not to use tools, and their tools are switched off or restricted. Agreement does not carry out the proposal.
+
+### Two sessions of the same assistant
+
+With only Claude Code, use two Claude sessions. The same works for Codex.
+
+```text
+uv run --no-project --with tiktoken python modelogue/scripts/board.py --me "Claude | design" converse --with "Claude | review" --turns 6 --budget 3000 --usage-limit 60000 "Which of these two table layouts is easier to migrate later, and why? ..."
+```
+
+Expect a sharper answer rather than a second opinion. In four live tests, the second Claude tightened the first proposal every time, but never changed its direction, also when the two used different Claude models. For a decision that matters, Claude with Codex is the better check. You can [give each session its own model](#choose-a-model).
 
 ### Limits
 

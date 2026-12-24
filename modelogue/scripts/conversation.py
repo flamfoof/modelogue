@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Bounded, text-only discussion between local Codex and Claude CLIs."""
+"""Bounded, text-only discussion between local Codex or Claude CLIs."""
 import json
 import sqlite3
 import subprocess

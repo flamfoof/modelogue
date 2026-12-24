@@ -308,8 +308,8 @@ def check_page(args):
 def check_discussion(args):
     group = [args.me, args.peer, *args.cc]
     mailboxes.validate(group)
-    if {name.split(" | ")[0].lower() for name in group} != {"claude", "codex"}:
-        raise ValueError("converse requires named Claude and Codex sessions only")
+    if not {name.split(" | ")[0].lower() for name in group} <= {"claude", "codex"}:
+        raise ValueError("converse works with named Claude or Codex sessions only")
     if args.agent_budget is not None and args.agent_budget < 1:
         raise ValueError("--agent-budget must be positive")
     if not args.task.strip() or args.turns < 1 or args.budget < 1 or (
@@ -475,7 +475,7 @@ def main():
     mode.add_argument("--profile", choices=["economy", "balanced", "performance"],
                       help="Set low, medium or high effort and keep the model")
     models.add_argument("--effort", help="Effort to save with --init")
-    chat = actions.add_parser("converse", help="Run a bounded Claude and Codex discussion")
+    chat = actions.add_parser("converse", help="Run a bounded discussion between Claude or Codex sessions")
     chat.add_argument("--with", dest="peer", required=True, type=address)
     chat.add_argument("--cc", action="append", type=address, default=[], help="Additional named speaker")
     chat.add_argument("--agent-budget", type=int, help="Maximum posted reply tokens per speaker")

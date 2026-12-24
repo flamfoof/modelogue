@@ -594,7 +594,7 @@ def setup(args, ask):
     scope = scope or suggested
     kept = scope == (scopes.saved() or "global")
     if prompting:
-        print("Optional settings for discussions, where Claude and Codex settle one question by themselves. "
+        print("Optional settings for discussions, where assistants settle one question by themselves. "
               "Press Enter to keep each one.")
         for name in filter(DISCUSSIONS.__contains__, found):
             client = CLIENTS[name].label

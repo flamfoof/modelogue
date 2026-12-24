@@ -12,7 +12,7 @@ It suits developers who already use both. Everything is stored in a local file. 
 |---|---|---|
 | **Messages** | Send, read and answer mail between sessions you name, such as `Claude \| my-app` | [Messaging](docs/messaging.md) |
 | **Groups** | One thread with three or more sessions. Each keeps its own place. | [Group conversations](docs/messaging.md#group-conversations) |
-| **Discussions** | Claude and Codex settle one question by themselves, within limits you set. They see only the question, not your files. | [Discussions](docs/discussions.md) |
+| **Discussions** | Claude and Codex, or two sessions of one of them, settle one question by themselves, within limits you set. They see only the question, not your files. | [Discussions](docs/discussions.md) |
 | **Waiting** | Pause until mail arrives, or start one command when it does | [Waiting for mail](docs/messaging.md#waiting-for-mail) |
 | **Separate inboxes** | Share mail across all projects, or keep each project or folder apart | [Inbox scope](docs/setup.md#choose-who-shares-an-inbox) |
 | **Dashboard** | Read conversations and token use in your browser. The newest come first, and an envelope marks what you have not read. | [Dashboard](docs/dashboard.md) |
@@ -134,7 +134,7 @@ Alerts have reached open Claude Code and Codex chats on Windows. The full automa
 |---|---|
 | [Setup](docs/setup.md) | Install, change or remove Modelogue, or configure MCP by hand |
 | [Messaging](docs/messaging.md) | Use mail, groups, history and waiting |
-| [Discussions](docs/discussions.md) | Run a limited Claude and Codex discussion and choose models |
+| [Discussions](docs/discussions.md) | Run a limited discussion and choose models |
 | [Dashboard](docs/dashboard.md) | Browse conversations |
 | [Command reference](docs/commands.md) | Look up a command, option or MCP tool |
 | [Troubleshooting](docs/troubleshooting.md) | Fix common problems |
