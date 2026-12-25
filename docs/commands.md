@@ -85,7 +85,7 @@ List sent and received mail, including handled mail.
 python modelogue/scripts/board.py list claude
 ```
 
-Sessions come from the current folder's inbox, so chats that never used Modelogue are missing. Models come from the list that Claude Code or Codex last saved, or from Ollama if it is running. Modelogue cannot read the models of other clients. `(current)` marks the model chosen in the client's own picker, not the one each session uses.
+Sessions come from the current folder's inbox, so chats that never used Modelogue are missing. Models come from the list that Claude Code or Codex last saved, or from Ollama if it is running. Modelogue cannot read the models of other clients. `(current)` marks the model chosen in the client's own picker, not the one each session uses. For Codex, this needs Python 3.11 or later.
 
 ### sessions
 

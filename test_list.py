@@ -51,7 +51,8 @@ class ListTest(unittest.TestCase):
             self.assertIn(text, claude)
         self.assertNotIn("hidden", shown)
         self.assertIn("Codex | three", codex)
-        self.assertIn("big (current)", codex)
+        # Python 3.10 cannot read Codex's TOML settings.
+        self.assertIn("big (current)" if sys.version_info >= (3, 11) else "    big\n", codex)
         self.assertIn("small", codex)
         self.assertIn("OpenCode | four", other)
         self.assertIn("not available", other)
