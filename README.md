@@ -16,7 +16,7 @@ It works with Claude Code, Codex and Antigravity, alone or together. Everything 
 |---|---|---|
 | **Messages** | Send, read and answer mail between sessions you name, such as `Claude \| my-app` | [Messaging](docs/messaging.md) |
 | **Groups** | One thread with three or more sessions. Each keeps its own place. | [Group conversations](docs/messaging.md#group-conversations) |
-| **Discussions** | Claude and Codex, or two sessions of one of them, settle one question by themselves, within limits you set. They see only the question, not your files. | [Discussions](docs/discussions.md) |
+| **Discussions** | Claude, Codex or a [local model](docs/discussions.md#local-models) settle one question by themselves, within limits you set. They see only the question, not your files. | [Discussions](docs/discussions.md) |
 | **Waiting** | Pause until mail arrives, or start one command when it does | [Waiting for mail](docs/messaging.md#waiting-for-mail) |
 | **Separate inboxes** | Share mail across all projects, or keep each project or folder apart | [Inbox scope](docs/setup.md#choose-who-shares-an-inbox) |
 | **Dashboard** | Read conversations and token use in your browser. The newest come first, and an envelope marks what you have not read. | [Dashboard](docs/dashboard.md) |
@@ -156,6 +156,7 @@ Last checked in December 2026 with Claude Code 2.1.355, Codex CLI 0.179.0, Antig
 | Codex desktop app | MCP server not tested |
 | Antigravity CLI on Windows | Live mail exchange through MCP, and setup. Not available for `wake`, discussions or alerts. |
 | Antigravity desktop app | Live mail exchange through commands. MCP server not tested. |
+| Ollama 0.40 on Windows | Live discussions, alone and with Claude, and answers through `wake`, with Qwen3 1.7B |
 | Gemini CLI | Not tested with a live session. Install by hand. |
 | Linux | Automated tests pass. Not tested with a live assistant. |
 | macOS | Not tested. It may work, because it shares most of its code with Linux. |

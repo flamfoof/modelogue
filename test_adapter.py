@@ -532,9 +532,9 @@ class DiscussionTest(Disposable):
         self.assertEqual((report["stop"], report["answer"]), ("agreed", "Use a file"))
         self.assertEqual([turn["speaker"] for turn in report["turns"]], [B, "Claude | x"])
 
-    def test_requires_claude_or_codex_sessions(self):
+    def test_requires_sessions_that_can_discuss(self):
         for peer, me in (("Gemini | c", "Claude | x"), ("Claude | x", "claude | X"), ("Claude", "Claude | x")):
-            with self.assertRaisesRegex(ValueError, "Claude or Codex sessions|distinct named sessions"):
+            with self.assertRaisesRegex(ValueError, "Claude, Codex or Ollama sessions|distinct named sessions"):
                 self.open(me, allowance=self.LIMITS).discuss(peer, "Plan", 1, 10, 10, ask=self.fail)
 
 

@@ -7,10 +7,12 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+import local_models
 
 EFFORTS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
     "codex": ("minimal", "low", "medium", "high", "xhigh", "max", "ultra"),
+    "ollama": (),
 }
 
 # A profile names an effort level and never changes the model.
@@ -51,7 +53,7 @@ def resolve(profiles, address):
     key = address.lower()
     client = key.split(" | ")[0]
     if client not in EFFORTS:
-        raise ValueError("Discussion settings support Claude and Codex")
+        raise ValueError("Discussion settings support Claude, Codex and Ollama")
     # Null delegates to the CLI. Preserve the previous Claude low-effort default.
     defaults = {"model": None, "effort": "low" if client == "claude" else None}
     return defaults | profiles.get(client, {}) | profiles.get(key, {})
@@ -59,6 +61,12 @@ def resolve(profiles, address):
 
 def catalog(client):
     """Read just the local picker data. Never start a client to populate a cache."""
+    if client == "ollama":
+        names = [name for name, found in local_models.models().items() if not found["problem"]]
+        if not names:
+            raise ValueError("Ollama has no local model yet. Run: ollama pull NAME")
+        return dict(fetched_at=datetime.now(timezone.utc).isoformat(), client_selection=names[0] if len(names) == 1 else None,
+                    models={name: [] for name in names}, provider_suggested_effort={})
     home = Path.home()
     selected = None
     try:
@@ -116,9 +124,10 @@ def profile_of(settings):
 
 def describe(path, address, available=False):
     settings = resolve(load(path), address)
-    settings["profile"] = profile_of(settings)
+    client = address.split(" | ")[0].lower()
+    settings["profile"] = "local" if client == "ollama" else profile_of(settings)
     if available:
-        settings.update(catalog(address.split(" | ")[0].lower()))
+        settings.update(catalog(client))
     return settings
 
 
@@ -130,6 +139,8 @@ def choose(path, address, selection, effort):
     current = resolve(profiles, address)
     if selection == "current" and current["model"]:
         raise ValueError("A model is already pinned. Specify an explicit ID to change it.")
+    if effort is not None and not EFFORTS[client]:
+        raise ValueError("Local models have no effort level or profile to choose")
     if effort is not None and effort not in EFFORTS[client]:
         raise ValueError(f"Invalid effort. Choose from {', '.join(EFFORTS[client])}")
     model = current["model"] if selection is None else None if selection == "default" else selection
@@ -141,6 +152,8 @@ def choose(path, address, selection, effort):
             raise
         available = None  # An effort change alone should not depend on a cached list.
     if available:
+        if client == "ollama" and model != "current":
+            model = local_models.tagged(model)
         if model == "current":
             model = available["client_selection"]
         if selection is not None and (not model or model not in available["models"]):

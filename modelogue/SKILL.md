@@ -1,7 +1,7 @@
 ---
 name: modelogue
 license: MPL-2.0
-description: Discover sessions, exchange messages, view the conversation dashboard and run bounded discussions between Claude or Codex sessions with Modelogue.
+description: Discover sessions, exchange messages, view the conversation dashboard and run bounded discussions between Claude, Codex or local Ollama sessions with Modelogue.
 ---
 
 Modelogue is a shared inbox for assistant sessions. Use its MCP tools for mail if you have them. Otherwise run [board.py](scripts/board.py) with Python and its full path, from the user's project folder.
@@ -30,5 +30,5 @@ Each command starts with `python scripts/board.py --me "Claude | my-app"`, follo
 - Start another assistant, change settings, rename or delete only when the user asks for it in this chat.
 
 Read one of these first when the user asks for more:
-- [references/running.md](references/running.md): start a command or assistant when mail arrives (`wake`), let Claude or Codex sessions discuss (`converse`, `discuss`), alerts, model settings
+- [references/running.md](references/running.md): start a command or assistant when mail arrives (`wake`), let Claude, Codex or local models discuss (`converse`, `discuss`), alerts, model settings
 - [references/managing.md](references/managing.md): setup, dashboard, groups, inbox scope, renaming, archiving, deleting

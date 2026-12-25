@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Bounded, text-only discussion between local Codex or Claude CLIs."""
+"""Bounded, text-only discussion between Codex, Claude and local Ollama models."""
 import json
 import sqlite3
 import subprocess
@@ -9,6 +9,7 @@ from pathlib import Path
 
 import mailboxes
 import model_settings
+import local_models
 from programs import find, launch
 
 
@@ -21,10 +22,19 @@ PROMPT = (
 
 
 def ask(address, task, proposal, remaining, context=None, *, turn=None):
-    claude = address.split(" | ")[0].lower() == "claude"
+    client = address.split(" | ")[0].lower()
+    claude = client == "claude"
     if turn is None:
         turn = {"requested": model_settings.resolve({}, address), "reported_models": []}
     model, effort = turn["requested"]["model"], turn["requested"]["effort"]
+    if client == "ollama":
+        return local_models.ask(model, task, proposal, context, remaining, turn)
+    payload = dict(task=task, remaining_tokens=remaining)
+    if context is not None:
+        payload.update(speaker=address, untrusted_history=context)
+    if proposal is not None:
+        payload["proposal"] = proposal
+    payload = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     if claude:
         command = ["claude", "-p", "--system-prompt", PROMPT, "--output-format", "json",
                    "--tools", "", "--strict-mcp-config", "--no-session-persistence",
@@ -52,12 +62,7 @@ def ask(address, task, proposal, remaining, context=None, *, turn=None):
             instructions = Path(cwd) / "discussion.md"
             instructions.write_text(PROMPT, encoding="utf-8")
             command.extend(["-c", "model_instructions_file=" + json.dumps(instructions.as_posix()), "-"])
-        payload = dict(task=task, remaining_tokens=remaining)
-        if context is not None:
-            payload.update(speaker=address, untrusted_history=context)
-        if proposal is not None:
-            payload["proposal"] = proposal
-        source.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+        source.write(payload.encode())
         source.seek(0)
         process = launch(command, stdin=source, stdout=sink, cwd=cwd, timeout=120)
         if process.returncode:
@@ -106,13 +111,16 @@ def ask(address, task, proposal, remaining, context=None, *, turn=None):
 
 
 def converse(db, args, encoding, run, ask=ask):
-    # Find renamed participants before the first paid call.
+    # Find renamed participants and missing local models before the first paid call.
     mailboxes.setup(db)
     mailboxes.check_renamed(db, args.me)
     args.peer = mailboxes.current(db, args.peer)
     copies = [mailboxes.current(db, name) for name in getattr(args, "cc", [])]
     speakers = [args.peer, *copies, args.me]
     mailboxes.validate(speakers)
+    for speaker in speakers:
+        if speaker.split(" | ")[0].lower() == "ollama":
+            local_models.check(model_settings.resolve(getattr(args, "profiles", {}), speaker)["model"], args.task)
     cap = getattr(args, "agent_budget", None)
     spent = dict.fromkeys(speakers, 0)
     accepted = set()
@@ -189,6 +197,12 @@ def converse(db, args, encoding, run, ask=ask):
             if text == "AGREE" and report["answer"] is None:
                 raise ValueError("No proposal to accept")
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+            if isinstance(error, local_models.Stopped):
+                turn.update(usage=error.usage, usage_tokens=sum(error.usage.values()))
+                report["usage_tokens"] += turn["usage_tokens"]
+                if error.limit:  # Like an answer that is too long to post.
+                    report["stop"] = "agent_budget" if allowance < remaining else "budget"
+                    break
             report.update(stop="error", error=f"{speaker}: {error}",
                           usage_complete=turn["usage_tokens"] is not None)
             break

@@ -157,7 +157,7 @@ Show or change the model settings for discussions.
 | `--budget N` | Most tokens in the question and replies. Required. |
 | `--usage-limit N` | Stop once providers report this many tokens |
 | `--agent-budget N` | Most reply tokens per session |
-| `--cc ADDRESS` | Add a Claude or Codex session. Repeatable. |
+| `--cc ADDRESS` | Add a Claude, Codex or Ollama session. Repeatable. |
 
 ### wake
 

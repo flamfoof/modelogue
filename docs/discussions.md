@@ -2,7 +2,7 @@
 
 [Back to the overview](../README.md)
 
-A discussion lets two assistants work on one question by themselves, within limits you set. They can be Claude and Codex, or two sessions of the same one. It starts separate programs in the background, so your open chats do not take part. **It calls the providers and uses your quota.**
+A discussion lets two assistants work on one question by themselves, within limits you set. They can be Claude and Codex, two sessions of the same one, or [local models](#local-models). It starts separate programs in the background, so your open chats do not take part. **It calls the providers and uses your quota.**
 
 ## Run a discussion
 
@@ -47,7 +47,33 @@ The result includes the last proposal as `answer`, the usage, and why it stopped
 | `turn_limit`, `budget`, `agent_budget`, `usage_limit` | A limit was reached |
 | `error` | A client failed. It is not retried. |
 
-If `usage_complete` is false, a call was not measured and the total is too low. This happens when a turn passes its two-minute limit and is stopped. The [dashboard](dashboard.md) keeps the transcript and usage. Add more Claude or Codex sessions with `--cc`.
+If `usage_complete` is false, a call was not measured and the total is too low. This happens when a turn passes its two-minute limit and is stopped. The [dashboard](dashboard.md) keeps the transcript and usage. Add more sessions with `--cc`.
+
+## Local models
+
+With [Ollama](https://ollama.com), one or both sides can be a model on your own computer. It needs no account and uses no quota. After the first run has downloaded what it needs, it also works offline.
+
+Start Ollama, get a model and choose it once. Qwen3 1.7B is a 1.4 GB download.
+
+```text
+ollama pull qwen3:1.7b
+python modelogue/scripts/board.py --me "Ollama" models --init qwen3:1.7b
+```
+
+Then use `Ollama` as the client in an address. If both sides are local, nothing leaves your computer.
+
+```text
+uv run --no-project --with tiktoken python modelogue/scripts/board.py --me "Ollama | one" converse --with "Ollama | two" --turns 6 --budget 1000 "Should a CLI read a 2 GB log file line by line or load it whole?"
+```
+
+- **Modelogue never falls back to a cloud model.** It talks to Ollama on this computer only, even if `OLLAMA_HOST` or a proxy points elsewhere, and refuses Ollama's cloud models. If the model is missing, it stops before any other assistant is called.
+- **Small models are weak judges.** In our tests, Qwen3 1.7B corrected obvious mistakes, but accepted 17 × 23 = 381 and argued for local time in a database. Two of them took 1 to 3 seconds for a question. Often they reached the turn limit without agreeing, and once they agreed to load a 2 GB log file into memory. Treat `agreed` between two small models as a draft, not as a check.
+- **With Claude or Codex on the other side**, the local model drafts and the stronger one corrects. That side still uses its quota and sees the whole discussion.
+- `"Ollama | one"` and `"Ollama | two"` can use different models. Run `models --init` with the full address.
+- Local models have no effort level or profile. Very long questions are refused, because Ollama would silently drop their beginning.
+- `--usage-limit` counts local tokens too.
+
+A local model can also [answer messages by itself](messaging.md#send-the-answer-back). It cannot use tools or read your project.
 
 ## Communication profiles
 
