@@ -16,7 +16,7 @@ Each command starts with `python scripts/board.py --me "Claude | my-app"`, follo
 - Claim a job from a shared inbox for two hours: `ack 12 --for 2`
 - Wait for mail in this turn: `inbox --new --compact --wait 120`, with `--from "Codex | review"` if only that answer matters
 - Read a conversation again: `history --compact --with "Codex | review"`
-- See which names are in use: `sessions`
+- See which names are in use: `sessions`. If the user wants a list of sessions or models, show the output of `list` or `list claude`
 
 **Your address** is `Client | session name`. Use the one the user gives, then the fixed one of the MCP server, then a chat title the user chose. Never make up a name from a role or a generated title. Without any, use the client alone and say that replies go to its shared inbox. If the user names another address than the MCP server's, use the command line.
 

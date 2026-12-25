@@ -496,7 +496,7 @@ def change_alerts(args, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.set_defaults(tokens=False, max_tokens=None, compact=False, new=False, peer=None, wait=None, thread=None)
-    parser.add_argument("--me", required=True, type=address)
+    parser.add_argument("--me", type=address, help="Your address. Required for everything except list")
     parser.add_argument("--scope", dest="use_scope", choices=list(scopes.MODES), help="Use this scope for one command")
     parser.add_argument("--folder", help="Folder that decides the inbox (default current folder)")
     actions = parser.add_subparsers(dest="action", required=True)
@@ -538,6 +538,8 @@ def main():
         command.add_argument("--wait", type=int, required=command is wake,
                              help="Wait up to 1-86400 seconds for matching mail")
     actions.add_parser("sessions", help="List known callers and last activity")
+    listing = actions.add_parser("list", help="Show sessions and models as text, for all clients or one")
+    listing.add_argument("client", nargs="?", default="all", help="all, or a client such as claude")
     actions.add_parser("inboxes", help="List all inboxes including archived and deleted ones")
     actions.add_parser("archive", help="Hide my address from session discovery")
     restore = actions.add_parser("restore", help="Restore my inbox or a hidden thread")
@@ -579,7 +581,9 @@ def main():
     for command in (send, reply, inbox, past):
         command.add_argument("--tokens", action="store_true", help="Report o200k_base body or page tokens on stderr")
     args = parser.parse_args()
-    args.via = other_client(args.me)
+    if not args.me and args.action != "list":
+        parser.error("the following arguments are required: --me")
+    args.via = args.me and other_client(args.me)
     try:
         if args.action in ("send", "reply") and args.body == "-":
             # Text from standard input needs no quoting. PowerShell may add a byte order mark.
@@ -649,6 +653,11 @@ def main():
             args.profiles = model_settings.load(path)
         place = scopes.resolve(args.use_scope, args.folder)
         folder = place.folder
+        if args.action == "list":
+            import overview
+            sys.stdout.reconfigure(encoding="utf-8")
+            print(overview.text(place.name, sessions(folder), args.client))
+            return
         if args.action == "sessions":
             known = sessions(folder)
             print(json.dumps(known))
