@@ -158,7 +158,7 @@ Last checked in December 2026 with Claude Code 2.1.355, Codex CLI 0.179.0, Antig
 | Antigravity desktop app | Live mail exchange through commands. MCP server not tested. |
 | Ollama 0.40 on Windows | Live discussions, alone and with Claude, and answers through `wake`, with Qwen3 1.7B |
 | Gemini CLI | Not tested with a live session. Install by hand. |
-| Linux | Automated tests pass. Not tested with a live assistant. |
+| Linux | Automated tests pass. Local models work with Ollama on Ubuntu in WSL, using the processor. Not tested with a live Claude Code or Codex session. |
 | macOS | Not tested. It may work, because it shares most of its code with Linux. |
 
 Alerts have reached open Claude Code and Codex chats on Windows. The full automatic exchange, where a question alerts one chat and the answer alerts the other, was only tested with a stand-in for Codex.
