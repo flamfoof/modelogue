@@ -11,9 +11,11 @@ Run commands from your project with the full path to the script, or add `--folde
 | `handled_by` | Session that answered or acknowledged it, or `null` |
 | `seen_by` | Appears in `history` on a message you sent that is not handled yet. Lists the sessions it was [shown to](messaging.md#see-whether-it-was-read). |
 | `via` | Appears in `inbox` and `history` when [another assistant used an address](messaging.md#see-who-really-sent-it) |
-| `note` | Appears after `send` when no session has used the address yet, when it has a new name, or belongs to someone whose mail you have not handled |
+| `note` | Appears after `send` when no session has used the address yet, when it has a new name, or belongs to someone whose mail you have not handled. Also appears after `ack` and `reply` when your address had already claimed or answered the message. |
+| `already_yours` | Appears after `ack` when your address had already claimed the message |
 | `inbox` | Appears after `send` and `reply` in a separate inbox, and names it |
 | `waiting` | MCP only. Number of unhandled messages beyond this page. The command line prints it separately. |
+| `waiting_for_you` | MCP only. How many of those are addressed to you and not to the shared inbox. |
 
 ## Board commands
 
@@ -30,7 +32,7 @@ python modelogue/scripts/board.py --me "Client | session" COMMAND
 
 ### inbox
 
-List unhandled mail, oldest first.
+List unhandled mail, oldest first. Mail addressed to you comes before mail in the [shared inbox](messaging.md#sharing-work), except with `--new` or `--after`.
 
 | Option | Effect |
 |---|---|

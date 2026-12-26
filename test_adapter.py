@@ -157,6 +157,60 @@ class AdapterTest(Disposable):
             with self.assertRaisesRegex(ValueError, "missing or addressed elsewhere"):
                 late.ack(number)
 
+    def test_your_own_jobs_are_not_mail_for_you(self):
+        lead, worker = "Claude | lead", "Claude | one"
+        for job in range(1, 6):
+            self.cli(lead, "send", "Claude", f"job {job}")
+        self.assertEqual(self.cli(lead, "inbox"), [])
+        self.assertEqual(self.cli(lead, "inbox", "--new", "--wait", 1), [])
+        self.assertEqual(ids(self.open(worker).inbox()), [1, 2, 3])
+        self.cli(worker, "reply", 1, "done")
+        self.assertEqual([row["body"] for row in self.cli(lead, "inbox", "--new", "--wait", 1)], ["done"])
+        self.assertNotIn("waiting", self.open(lead).inbox())
+        self.assertEqual(len(self.cli(lead, "history", "--limit", 9)), 6)
+        # They stay yours after a rename.
+        self.cli(lead, "rename", "Claude | chief")
+        self.assertEqual([row["body"] for row in self.cli("Claude | chief", "inbox")], ["done"])
+        self.assertEqual([row["pending"] for row in self.cli(worker, "inboxes") if row["address"] == "Claude"], [4])
+        # A note to yourself is still mail.
+        self.cli(worker, "send", worker, "remember")
+        self.cli("Claude", "send", "Claude", "anyone")
+        self.assertIn("remember", [row["body"] for row in self.cli(worker, "inbox")])
+        self.assertIn("anyone", [row["body"] for row in self.cli("Claude", "inbox", "--limit", 9)])
+
+    def test_mail_addressed_to_you_comes_before_shared_jobs(self):
+        lead, me = "Codex | lead", "Claude | one"
+        for job in range(1, 6):
+            self.cli(lead, "send", "Claude", f"job {job}")
+        stop = self.cli(lead, "send", me, "stop")["queued"]
+        everyone = self.cli(lead, "send", me, "--cc", "Claude | two", "all")["queued"]
+        reader = self.open(me)
+        page = reader.inbox()
+        self.assertEqual((ids(page), page["waiting"]), ([stop, everyone, 1], 4))
+        self.assertNotIn("waiting_for_you", page)
+        self.assertEqual(reader.inbox(limit=1)["waiting_for_you"], 1)
+        # A saved place is an ID, so new mail stays in order and only mentions the rest.
+        page = reader.inbox(new=True)
+        self.assertEqual((ids(page), page["waiting"], page["waiting_for_you"]), ([1, 2, 3], 4, 2))
+        self.assertEqual(ids(reader.inbox(after=1)), [2, 3, 4])
+        hint = subprocess.run([sys.executable, SCRIPTS / "board.py", "--me", me, "inbox", "--new"],
+                              env=dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home)),
+                              capture_output=True, encoding="utf-8").stderr
+        self.assertIn("4 more waiting, 2 of them addressed to you", hint)
+        self.assertIn("without --new", hint)
+
+    def test_a_second_claim_under_one_name_is_reported(self):
+        self.cli("Codex | lead", "send", "Claude", "job")
+        first, second = self.open(B), self.open(B)
+        self.assertEqual(first.ack(1), {"id": 1, "handled_by": B})
+        again = second.ack(1)
+        self.assertTrue(again["already_yours"])
+        self.assertIn("same name", again["note"])
+        self.assertTrue(self.cli(B, "ack", 1, "--for", 2)["already_yours"])
+        # Answering your own claim is the normal way to finish. Answering twice is not.
+        self.assertNotIn("note", first.reply(1, "done"))
+        self.assertIn("already answered in #2", second.reply(1, "done too")["note"])
+
     def test_a_claim_can_be_undone(self):
         sender, worker, other = "Codex | lead", "Claude | one", "Claude | two"
         mid = self.open(sender).send("Claude", "Fix the parser")["queued"]

@@ -104,9 +104,11 @@ class Adapter:
             with board.open_board(self.folder) as db:
                 board.alerts.seen(db, args.me, [row["id"] for row in rows])
                 board.mailboxes.viewed(db, args.me, rows)
-                more = action == "inbox" and board.mailboxes.waiting(db, args.me, rows[-1]["id"])
+                more, mine = (board.mailboxes.waiting(db, args.me, rows, args.after) if action == "inbox" else (0, 0))
             if more:
                 result["waiting"] = more
+            if mine and "|" in args.me:
+                result["waiting_for_you"] = mine
         if new and rows:
             token = secrets.token_urlsafe(9)
             with self.lock:

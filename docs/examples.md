@@ -65,7 +65,7 @@ Send one message for each job to the shared inbox, which is the name of the assi
 /modelogue Send each of these bugs to Claude as its own message: ...
 ```
 
-Then start one or more workers:
+Then start one or more workers, each with its own name:
 
 ```text
 /modelogue You are Claude | worker-1. Take the jobs from Claude | my-app in the shared Claude inbox one at a time: claim the job with ack --for 2, fix it, run the tests, commit, and reply with one line. Stop when none are left.
@@ -100,7 +100,7 @@ python modelogue/scripts/board.py --me "Cron | nightly" send "Claude | my-app" "
 - **A plain `ack` never runs out.** If that worker stops, the job stays claimed until you, as the sender, run `ack 12 --undo`. `ack 12 --for 2` returns it by itself.
 - **Every check for mail costs a full step**, in which the chat reads itself again. One long wait, such as `inbox --new --wait 280`, costs one step however long it takes.
 - **In a group, any message ends a wait.** Add `--from "Claude | lead"` to wait for one session only.
-- **Two open chats with the same name share one inbox.** Either can handle mail meant for the other.
+- **Two open chats with the same name share one inbox.** Either can handle mail meant for the other, and both can end up doing the same job.
 - **`wake` starts its command for anyone who uses the sender's name**, because names are not verified. That is why the examples in this documentation run it with `--tools ""`.
 - **`wake` does not work with Antigravity.** It ignores the message on its input and may answer other mail.
 - **`delete` only hides mail.** The text stays in the `.modelogue` folder in your home folder.

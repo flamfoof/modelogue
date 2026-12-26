@@ -251,7 +251,7 @@ def run(db, args):
             AND id NOT IN (SELECT message_id FROM hidden_mail WHERE address=?) ORDER BY id LIMIT 1""",
             (args.me, *peers, args.after, mailboxes.reader(args), args.me))]
     if args.action == "inbox":
-        return mailboxes.add_via(db, mailboxes.pending(db, args.me, args.after or 0, args.limit, args.peer,
+        return mailboxes.add_via(db, mailboxes.pending(db, args.me, args.after, args.limit, args.peer,
                                                       mailboxes.reader(args) if args.new else None))
 
     if args.action != "ack" and not args.body.strip():
@@ -278,6 +278,10 @@ def run(db, args):
         # Claim and reply in one transaction so two sessions cannot both win.
         mine = mailboxes.names(db, args.me)
         to_me = mailboxes.among("recipient", [*mine, inboxes[1]])
+        earlier = db.execute(f"SELECT 1 FROM messages WHERE id = ? AND {mailboxes.among('handled_by', mine)}",
+                             (args.id, *mine)).fetchone()
+        answered = db.execute(f"SELECT max(id) FROM messages WHERE reply_to = ? AND {mailboxes.among('sender', mine)}",
+                              (args.id, *mine)).fetchone()[0]
         changed = db.execute(f"""
             UPDATE messages SET handled_by = ?
             WHERE id = ? AND {to_me}
@@ -290,13 +294,18 @@ def run(db, args):
                              f"#{args.id} is missing or addressed elsewhere")
         mailboxes.limit_claim(db, args.me, args.id, hours)
         if args.action == "ack":
-            return {"id": args.id, "handled_by": args.me}
+            return {"id": args.id, "handled_by": args.me} | (dict(already_yours=True, note=(
+                "This address had already claimed it. If another chat uses the same name, that chat may be working on it."
+                )) if earlier else {})
         args.to = db.execute("SELECT sender FROM messages WHERE id = ?", (args.id,)).fetchone()[0]
     args.to = mailboxes.current(db, args.to)
     sent = db.execute("""
         INSERT INTO messages(sender, recipient, body, reply_to) VALUES (?, ?, ?, ?)
         """, (args.me, args.to, args.body, getattr(args, "id", None)))
-    return {"queued": sent.lastrowid, "from": args.me, "to": args.to}
+    result = {"queued": sent.lastrowid, "from": args.me, "to": args.to}
+    if args.action == "reply" and answered:
+        result["note"] = f"This address had already answered in #{answered}. Another chat may use the same name."
+    return result
 
 
 def unclaim(db, args, group):
@@ -751,10 +760,14 @@ def main():
                 # Clear the alert first. Mail that arrives before this is counted below, later mail alerts again.
                 alerts.seen(db, args.me, [row["id"] for row in result])
                 mailboxes.viewed(db, args.me, result)
-            waiting = args.action == "inbox" and result and mailboxes.waiting(db, args.me, result[-1]["id"], args.peer)
-            if waiting:
-                print(f"{waiting} more waiting. Add --limit to see more, and ack mail you have finished with.",
-                      file=sys.stderr)
+            more, mine = (mailboxes.waiting(db, args.me, result, args.after, args.peer)
+                          if args.action == "inbox" and result else (0, 0))
+            if more:
+                mine = mine if "|" in args.me and mine < more else 0
+                direct = f", {mine} of them addressed to you" if mine else ""
+                first = " Run inbox without --new to read those first." if mine and args.new else ""
+                print(f"{more} more waiting{direct}.{first} Add --limit to see more, and ack mail you have finished "
+                      "with.", file=sys.stderr)
             save_progress(db, args, result)
     except (ValueError, OSError, sqlite3.Error) as error:
         text = str(error)

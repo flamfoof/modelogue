@@ -216,37 +216,40 @@ def group_post(db, args, group, root=None):
     return {"queued": mid, "from": args.me, "to": group, "thread": root}
 
 
-def pending_ids(me, after):
-    return (me, me.split(" | ")[0], after, me, after, me)
-
-
-PENDING = """ FROM messages WHERE id IN (
-            SELECT id FROM messages WHERE recipient IN (?,?) AND handled_by IS NULL AND id>?
+def unhandled(db, me, after, peer=None):
+    """Return the SQL and values that select unhandled mail after an ID, optionally from one sender under any name."""
+    shared, mine, senders = me.split(" | ")[0], names(db, me), names(db, peer) if peer else []
+    # A job that you gave to the shared inbox is for others, unless you use that inbox as your own address.
+    return f""" FROM messages WHERE id IN (
+            SELECT id FROM messages WHERE handled_by IS NULL AND id>?
+                AND (recipient=? OR recipient=? AND NOT {among('sender', mine)})
             UNION ALL
             SELECT message_id FROM group_mail WHERE member=? AND handled=0 AND message_id>?
-        ) AND id NOT IN (SELECT message_id FROM hidden_mail WHERE address=?)"""
-
-
-def sent_by(db, peer):
-    """Return the SQL condition and values that keep only one sender's mail, under any of its names."""
-    senders = names(db, peer) if peer else []
-    return f" AND {among('sender', senders)}" if peer else "", senders
+        ) AND id NOT IN (SELECT message_id FROM hidden_mail WHERE address=?)""" + (
+        f" AND {among('sender', senders)}" if peer else ""), [after, me, shared, *mine, me, after, me, *senders]
 
 
 def pending(db, me, after, limit, peer=None, again=None):
-    """Return unhandled mail after an ID. With a reader in again, add what was returned since it last looked."""
-    only, senders = sent_by(db, peer)
-    query = "SELECT *" + PENDING + only
-    rows = db.execute(query + " ORDER BY id LIMIT ?", (*pending_ids(me, after), *senders, limit)).fetchall()
-    if again:
-        rows += db.execute(f"{query} AND id <= ? AND id IN {RETURNED} ORDER BY id LIMIT ?",
-                           (*pending_ids(me, 0), *senders, after, again, limit)).fetchall()
+    """Return unhandled mail. Without an ID to continue after, mail to this session comes before shared mail.
+    With a reader in again, add what was returned since it last looked."""
+    query, values = unhandled(db, me, after or 0, peer)
+    order, shared = ("id", []) if after is not None else ("recipient = ?, id", [me.split(" | ")[0]])
+    rows = db.execute(f"SELECT *{query} ORDER BY {order} LIMIT ?", (*values, *shared, limit)).fetchall()
+    if not again:
+        return list(map(dict, rows))
+    query, values = unhandled(db, me, 0, peer)
+    rows += db.execute(f"SELECT *{query} AND id <= ? AND id IN {RETURNED} ORDER BY id LIMIT ?",
+                       (*values, after, again, limit)).fetchall()
     return sorted(map(dict, rows), key=lambda row: row["id"])[:limit]
 
 
-def waiting(db, me, after, peer=None):
-    only, senders = sent_by(db, peer)
-    return db.execute("SELECT count(*)" + PENDING + only, (*pending_ids(me, after), *senders)).fetchone()[0]
+def waiting(db, me, rows=(), after=None, peer=None):
+    """Count the unhandled mail beyond this page, and how much of it is addressed to this session."""
+    query, values = unhandled(db, me, 0 if after is None else rows[-1]["id"], peer)
+    shown = [row["id"] for row in rows]
+    total, direct = db.execute(f"""SELECT count(*), coalesce(sum(recipient != ?), 0){query}
+        AND id NOT IN ({",".join("?" * len(shown))})""", (me.split(" | ")[0], *values, *shown)).fetchone()
+    return total, direct
 
 
 def similar(name, addresses):
@@ -313,7 +316,7 @@ def directory(db):
         LEFT JOIN mailbox_state b ON b.address=n.address
         LEFT JOIN activity a ON a.address=n.address COLLATE NOCASE
         GROUP BY n.address COLLATE NOCASE ORDER BY last_message_utc DESC""").fetchall()
-    return [dict(r, pending=waiting(db, r["address"], 0)) for r in rows]
+    return [dict(r, pending=waiting(db, r["address"])[0]) for r in rows]
 
 
 def manage(db, args):
