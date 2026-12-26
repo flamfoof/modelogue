@@ -636,6 +636,12 @@ class SetupTest(unittest.TestCase):
         entry["args"][entry["args"].index("--python") + 1] = "3.14"
         self.assertTrue(guided_setup.follows_project(entry))
 
+    def test_uv_can_choose_an_sdk_for_the_oldest_python(self):
+        # The MCP SDK needs Python 3.11 from version 2.4, and Modelogue supports 3.10.
+        with patch.object(guided_setup, "find", lambda name: "uv"):
+            command = REAL_LAUNCHER()
+        self.assertEqual(command[command.index("--with") + 1], "mcp~=2.0")
+
     def test_ends_with_a_message_to_try(self):
         self.assertIn("/modelogue Ask Codex | demo", self.run_setup("--apply", "--session", "demo"))
         self.assertNotIn("/modelogue Ask", self.run_setup("--session", "demo"))

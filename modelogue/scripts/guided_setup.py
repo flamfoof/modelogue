@@ -32,8 +32,9 @@ def launcher():
         # The server must start in the open folder to find its inbox, but uv would also take settings and
         # a virtual environment from there. --project moves the settings, and only a full Python path
         # stops uv from running the project's own .venv.
+        # The newest SDK does not support every Python version that Modelogue does, so leave the choice to uv.
         python = getattr(sys, "_base_executable", None) or sys.executable
-        return [uv, "run", "--project", str(SKILL), "--python", python, "--no-project", "--with", "mcp~=2.4",
+        return [uv, "run", "--project", str(SKILL), "--python", python, "--no-project", "--with", "mcp~=2.0",
                 "python", str(SERVER)]
     if importlib.util.find_spec("mcp"):
         return [sys.executable, str(SERVER)]

@@ -407,6 +407,42 @@ class KeepTest(unittest.TestCase):
         self.assertIn("already handled", self.reply("--reply", code=1, SAYS="second", ANSWER=own))
         self.assertEqual([row["body"] for row in json.loads(self.board("Claude | lead", "inbox"))], ["mine"])
 
+    def test_reply_survives_a_rename_while_the_client_works(self):
+        self.board("Claude | lead", "send", "Claude | seat", "question")
+        rename = json.dumps([str(BOARD), "--folder", str(self.root / "mail"), "--me", "Claude | seat", "rename", "Claude | desk"])
+        self.reply("--reply", "--keep", SAYS="answer", ANSWER=rename)
+        answer, = json.loads(self.board("Claude | lead", "inbox"))
+        self.assertEqual((answer["body"], answer["reply_to"], answer["sender"]), ("answer", 1, "Claude | desk"))
+        self.assertEqual(json.loads(self.board("Claude | desk", "inbox")), [])
+
+    def test_question_stays_open_if_its_answer_cannot_be_sent(self):
+        self.board("Claude | lead", "send", "Claude | seat", "question")
+        delete = [str(BOARD), "--folder", str(self.root / "mail"), "--me", "Claude | seat", "delete", "--confirm",
+                  json.loads(self.board("Claude | seat", "delete"))["confirm"]]
+        self.assertIn("not sent", self.reply("--reply", code=1, SAYS="answer", ANSWER=json.dumps(delete)))
+        self.board("Claude | seat", "restore")
+        self.assertEqual([row["id"] for row in json.loads(self.board("Claude | seat", "inbox"))], [1])
+
+    def test_reply_does_not_need_a_terminal(self):
+        command = [str(BOARD), "--folder", str(self.root / "mail"), "--me", "Claude | seat", "wake", "--from",
+                   "Claude | lead", "--wait", "1", "--reply", "--", str(self.client), "-p", "hi"]
+        hidden = "import runpy, sys; sys.stdout = None; sys.argv = sys.argv[1:]; sys.path.insert(0, sys.argv.pop(0)); " \
+                 "runpy.run_path(sys.argv[0], run_name='__main__')"
+        for number, start in enumerate((command, ["-c", hidden, str(BOARD.parent), *command]), 1):
+            with self.subTest(number=number):
+                self.board("Claude | lead", "send", "Claude | seat", "question")
+                reader, writer = os.pipe()
+                os.close(reader)  # Nobody reads the output, as when a terminal closes.
+                try:
+                    done = subprocess.run([sys.executable, *start], env=dict(self.env, SAYS=f"answer {number}"),
+                                          cwd=self.root / "work", stdin=subprocess.DEVNULL, stdout=writer,
+                                          stderr=subprocess.PIPE, encoding="utf-8", timeout=60)
+                finally:
+                    os.close(writer)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(self.calls(), number)
+                self.assertEqual(json.loads(self.board("Claude | lead", "inbox"))[-1]["body"], f"answer {number}")
+
     def test_unusable_output_is_not_paid_for_twice(self):
         for number, text in enumerate(("", "x" * 20_001), 1):
             self.board("Claude | lead", "send", "Claude | seat", "question")

@@ -158,7 +158,7 @@ Show or change the model settings for discussions.
 
 ### converse
 
-`converse --with ADDRESS --turns N --budget N "question"` runs a [discussion](discussions.md). Uses quota and needs `tiktoken`.
+`converse --with ADDRESS --turns N --budget N "question"` runs a [discussion](discussions.md). Uses quota and needs `tiktoken`. With `-` as the question, it is read from standard input.
 
 | Option | Effect |
 |---|---|

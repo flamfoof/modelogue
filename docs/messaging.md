@@ -165,6 +165,7 @@ python modelogue/scripts/board.py --me "Ollama | helper" wake --from "Codex | co
 
 - Nothing is sent if the command fails, or if the message was already handled. The first case is offered again next time.
 - Empty output, or more than 20,000 characters, is not sent. The message stays in your inbox but does not start the command again.
+- If you rename the session while the command runs, the answer is sent under the new name.
 - `--reply` stops answering in a conversation with more than 20 messages. Two sessions that both run it in a loop would otherwise keep each other busy, and each answer uses quota.
 - The output must be plain text, so `--json` and other `--output-format` values than `text` are refused.
 

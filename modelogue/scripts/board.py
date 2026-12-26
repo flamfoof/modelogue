@@ -446,12 +446,11 @@ def deliver(db, args, program, result):
                            stdout=subprocess.PIPE if args.reply else None)
     if args.keep is not None:
         kept.record_usage(db, message["id"], before, kept.usage(chat))
-    if args.reply:
-        sys.stdout.buffer.write(child.stdout)
-        sys.stdout.buffer.flush()
+    args.me = mailboxes.current(db, args.me)  # It may have been renamed while the command ran.
     if child.returncode:
         if args.keep is not None:
             kept.failed(db, args.me, args.peer, chat)
+        show(child.stdout)
         raise SystemExit(child.returncode)
     # The command has run and may have cost something, so this message is not offered again whatever happens next.
     save_progress(db, args, result)
@@ -462,20 +461,39 @@ def deliver(db, args, program, result):
     finally:
         if args.keep is not None:
             kept.save(db, args.me, args.peer, chat, message, program, arguments)
+        show(child.stdout)
+
+
+def show(output):
+    """Copy the command's output to the terminal, if there still is one."""
+    if not output or sys.stdout is None:
+        return
+    try:
+        sys.stdout.buffer.write(output)
+        sys.stdout.buffer.flush()
+    except OSError:
+        # Python flushes again when it exits, and would report a failure then.
+        sys.stdout = None
 
 
 def answer(db, args, number, body):
     if not 0 < len(body) <= REPLY_LIMIT:
         raise SystemExit(f"The output was {'too long' if body else 'empty'}, so it was not sent. Message #{number} "
                          "stays in the inbox.")
-    with db:
-        # Claim it first. The command may have answered by itself, or another session may have.
+    try:
+        # Claim it first. The command may have answered by itself, or another session may have. The claim is only
+        # saved together with the answer, and it locks the board, so no rename can happen in between.
         claimed = db.execute("UPDATE messages SET handled_by = ? WHERE id = ? AND handled_by IS NULL",
                              (args.me, number)).rowcount
-    if not claimed:
-        raise SystemExit(f"Message #{number} was already handled, so the output was not sent.")
-    sent = perform(db, argparse.Namespace(action="reply", me=args.me, id=number, body=body, new=False, wait=None,
-                                          via=getattr(args, "via", None)))
+        if not claimed:
+            db.rollback()
+            raise SystemExit(f"Message #{number} was already handled, so the output was not sent.")
+        args.me = mailboxes.current(db, args.me)
+        sent = perform(db, argparse.Namespace(action="reply", me=args.me, id=number, body=body, new=False, wait=None,
+                                              via=getattr(args, "via", None)))
+    except (ValueError, sqlite3.Error) as error:
+        db.rollback()
+        raise SystemExit(f"{error}. The output was not sent. Message #{number} stays in the inbox.")
     print(f"Sent as #{sent['queued']} to {sent['to']}.", file=sys.stderr)
 
 
@@ -526,7 +544,7 @@ def main():
     chat.add_argument("--turns", required=True, type=int, help="Maximum total model calls")
     chat.add_argument("--budget", required=True, type=int, help="Total o200k_base message tokens including task")
     chat.add_argument("--usage-limit", type=int, help="Stop between turns at this reported provider usage")
-    chat.add_argument("task")
+    chat.add_argument("task", help="The question, or - to read it from standard input")
     wake = actions.add_parser("wake", help="Run one local command with a direct message on stdin")
     wake.add_argument("--from", dest="peer", required=True, type=address)
     wake.add_argument("--keep", nargs="?", type=int, const=True, metavar="HOURS",
@@ -587,9 +605,10 @@ def main():
         parser.error("the following arguments are required: --me")
     args.via = args.me and other_client(args.me)
     try:
-        if args.action in ("send", "reply") and args.body == "-":
+        text = {"send": "body", "reply": "body", "converse": "task"}.get(args.action)
+        if text and getattr(args, text) == "-":
             # Text from standard input needs no quoting. PowerShell may add a byte order mark.
-            args.body = sys.stdin.buffer.read().decode("utf-8-sig").replace("\r\n", "\n").rstrip("\n")
+            setattr(args, text, sys.stdin.buffer.read().decode("utf-8-sig").replace("\r\n", "\n").rstrip("\n"))
         if args.action in ("history", "inbox"):
             check_page(args)
         if args.action == "converse":

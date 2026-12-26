@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: MPL-2.0
 """Bounded conversation tests. No model CLIs are called."""
+import io
 import json
+import os
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -188,6 +191,26 @@ class ConversationTest(unittest.TestCase):
                              ("answer", dict(input=11, cache_read=7, cache_write=4, output=3)))
             self.assertEqual(conversation.ask(ME, task, "answer", 10),
                              ("AGREE", dict(input=3, cache_read=7, cache_write=1, output=3)))
+
+    def test_question_from_standard_input(self):
+        asked = []
+        def fake_converse(db, args, encoding, run):
+            asked.append(args.task)
+            return dict(stop="agreed")
+        with (tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder,
+              patch.object(sys, "argv", ["board.py", "--folder", folder, "--scope", "directory", "--me", ME, "converse",
+                                         "--with", PEER, "--turns", "1", "--budget", "9", "-"]),
+              patch.dict(os.environ, HOME=folder, USERPROFILE=folder), patch.object(board, "load_tokenizer"),
+              patch.object(conversation, "converse", fake_converse), patch("builtins.print")):
+            for text, expected in (("Caf\u00e9 or tea?\r\nSay why.\r\n", ["Caf\u00e9 or tea?\nSay why."]), (" \n", [])):
+                asked.clear()
+                with patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(text.encode()))):
+                    if expected:
+                        board.main()
+                    else:
+                        with patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit):
+                            board.main()
+                self.assertEqual(asked, expected)
 
     def test_input_cannot_name_a_file_to_attach(self):
         # Claude Code attaches the file after an @ anywhere in its input, even when it has no tools.
