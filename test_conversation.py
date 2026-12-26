@@ -189,6 +189,28 @@ class ConversationTest(unittest.TestCase):
             self.assertEqual(conversation.ask(ME, task, "answer", 10),
                              ("AGREE", dict(input=3, cache_read=7, cache_write=1, output=3)))
 
+    def test_input_cannot_name_a_file_to_attach(self):
+        # Claude Code attaches the file after an @ anywhere in its input, even when it has no tools.
+        given = dict(task="Review @src/app.py", proposal="See @~/secret.txt", context=[dict(body="@C:/secret.txt")])
+        def fake_client(command, *, stdin, stdout, **kwargs):
+            text = stdin.read().decode()
+            self.assertNotIn("@", text)
+            sent = json.loads(text)
+            self.assertEqual((sent["task"], sent["proposal"], sent["untrusted_history"]), tuple(given.values()))
+            if Path(command[0]).stem == "claude":
+                stdout.write(json.dumps(dict(result="answer", usage=dict(
+                    input_tokens=1, cache_creation_input_tokens=0, cache_read_input_tokens=0, output_tokens=1))).encode())
+            else:
+                stdout.write(b'{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}\n')
+                stdout.write(json.dumps(dict(type="turn.completed", usage=dict(
+                    input_tokens=1, cached_input_tokens=0, output_tokens=1))).encode())
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(conversation, "launch", fake_client), patch.object(conversation, "find", str):
+            for address in (ME, PEER):
+                self.assertEqual(conversation.ask(address, given["task"], given["proposal"], 15, given["context"])[0],
+                                 "answer")
+
     def test_model_requests_and_provider_reports_are_distinct(self):
         args = SimpleNamespace(me=ME, peer=PEER, task=TASK, turns=2, budget=100, usage_limit=None,
                                profiles={"claude": {"model": "opus", "effort": "medium"},

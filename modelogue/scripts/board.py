@@ -439,9 +439,11 @@ def deliver(db, args, program, result):
     if args.keep is not None:
         chat, options, message = kept.open_chat(db, args.me, args.peer, message, args.keep, program, arguments)
         before = kept.usage(chat)
-    # The local operator chooses argv. Only stdin contains peer data.
+    # The local operator chooses argv. Only stdin contains peer data. Claude Code attaches the file after an @ in its
+    # input, even without tools, so a message could read local files. Escaped, the JSON still means the same.
     child = subprocess.run(command_line([program, *options, *arguments]), env=protected(),
-                           input=json.dumps(message).encode(), stdout=subprocess.PIPE if args.reply else None)
+                           input=json.dumps(message).replace("@", "\\u0040").encode(),
+                           stdout=subprocess.PIPE if args.reply else None)
     if args.keep is not None:
         kept.record_usage(db, message["id"], before, kept.usage(chat))
     if args.reply:

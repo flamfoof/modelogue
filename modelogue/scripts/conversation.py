@@ -34,7 +34,8 @@ def ask(address, task, proposal, remaining, context=None, *, turn=None):
         payload.update(speaker=address, untrusted_history=context)
     if proposal is not None:
         payload["proposal"] = proposal
-    payload = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    # Claude Code attaches the file after an @ in its input, even without tools. Escaped, the JSON still means the same.
+    payload = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("@", "\\u0040")
     if claude:
         command = ["claude", "-p", "--system-prompt", PROMPT, "--output-format", "json",
                    "--tools", "", "--strict-mcp-config", "--no-session-persistence",
